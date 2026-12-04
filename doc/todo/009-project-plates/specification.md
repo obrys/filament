@@ -2,9 +2,9 @@
 
 ## Approval
 
-Status: proposed
-Approved by:
-Approved on:
+Status: approved
+Approved by: obrys
+Approved on: 2026-12-04
 
 ## Purpose
 
