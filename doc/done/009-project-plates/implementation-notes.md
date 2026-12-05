@@ -113,3 +113,28 @@ Vision review (as proposed in the plan): the screenshots of the project detail w
 - **Pointer drag-and-drop** is covered by one corroborating Playwright test; the keyboard test is the required evidence for AC-15. Both passed in the final runs.
 - **Documentation not updated.** `doc/spec/*` (domain rules, interfaces, application overview, architecture) still describe the 008 model. They belong to the `document-change` stage. This request has not been moved to `doc/done`, and nothing was committed.
 - **No frontend unit tests** (the web project has no unit test runner; adding one is out of scope per the plan). Browser logic is covered by Playwright.
+
+## Build Crash Investigation (follow-up)
+
+Follow-up to the intermittent MSBuild crash under Limitations. The failing step is `dotnet build` (solution level), not the tests. It aborts before any test runs with `Fatal error. Internal CLR error. (0x80131506)` and exit code 134 (SIGABRT).
+
+| Experiment | Result |
+|---|---|
+| Working tree, solution `dotnet build --no-restore --configuration Release` (incremental, IDE open) | 1 crash in about 13 runs |
+| Working tree, solution `dotnet test --no-build --configuration Release` (CI command) | passed, 151 / 132 / 21 |
+| Clean export of HEAD (`git archive`), `--no-incremental`, IDE open | 1 crash in 10 runs |
+| Clean export of `main`, `--no-incremental`, IDE open | 0 crashes in 10 runs |
+| Clean export of `main`, `--no-incremental`, IDE closed | 0 crashes in 30 runs (with binlogs) |
+| Clean export of HEAD, `--no-incremental`, IDE closed | 0 crashes in 30 runs (with binlogs) |
+
+Findings:
+- **The crash reproduces on a clean export of HEAD.** The statement that it did not happen in a clean checkout of HEAD is not supported. The earlier run that suggested this was too small to show it.
+- **The change is not shown to cause it.** Across all runs, `main` crashed 0 times in 40 clean builds and HEAD crashed 1 time in 10. The difference is too small to attribute to the change, and the evidence does not rule it out either.
+- **The IDE is a possible trigger, not a confirmed one.** Both crashes occurred with the C# Dev Kit and Roslyn language server running against the same repository. None occurred in 60 builds with the IDE closed. The sample is small.
+- **Lingering MSBuild worker nodes** (`nodeReuse:true`) were present during the runs. They were not controlled for.
+
+Not done:
+- No binlog or crash dump was captured from a failing build. The core dump is routed to apport (`/var/crash`).
+- The parallel-build concurrency test was not run.
+
+Recommendation: when the crash happens again, rerun with `-bl` to capture a binlog and keep the IDE closed for the solution build. Do not attribute the crash to this change without that evidence.
