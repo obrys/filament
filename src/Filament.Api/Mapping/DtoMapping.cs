@@ -62,7 +62,9 @@ internal static class DtoMapping
         this ProjectPlate plate, IEnumerable<ProjectPrint> projectPrints, Func<string, FilamentType?> typeOf) => new(
         plate.Id, plate.ProjectId, plate.Name, plate.Position, plate.IsArchived,
         projectPrints.Any(pr => pr.PlateId == plate.Id && !pr.IsDisabled),
-        plate.Types.Select(t => t.ToDto(typeOf(t.FilamentTypeId))).ToList());
+        plate.Types.Select(t => t.ToDto(
+            typeOf(t.FilamentTypeId) ?? throw new InvalidOperationException(
+                $"Filament type '{t.FilamentTypeId}' not found for plate '{plate.Id}'."))).ToList());
 
     public static PrintProjectDto ToDto(
         this PrintProject p, Func<string, FilamentType?> typeOf, bool includePrints,

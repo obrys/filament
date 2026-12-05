@@ -85,7 +85,7 @@ public sealed class MariaDbFixture : IAsyncLifetime
     /// A context against another database on the same server, connected as root so the database can
     /// be created and dropped by a test (used to exercise the schema migrations step by step).
     /// </summary>
-    public FilamentDbContext CreateRootContext(string database)
+    public static FilamentDbContext CreateRootContext(string database)
     {
         var options = new DbContextOptionsBuilder<FilamentDbContext>()
             .UseMySql(
@@ -132,4 +132,4 @@ public sealed class MariaDbFixture : IAsyncLifetime
 }
 
 [CollectionDefinition("MariaDb")]
-public sealed class MariaDbCollection : ICollectionFixture<MariaDbFixture> { }
+public sealed class MariaDbCollectionDefinition : ICollectionFixture<MariaDbFixture> { }

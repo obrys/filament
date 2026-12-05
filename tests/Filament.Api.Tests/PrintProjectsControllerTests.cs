@@ -357,7 +357,7 @@ public class PrintProjectsControllerTests
     }
 
     private static string Error(BadRequestObjectResult result) =>
-        (string)result.Value.GetType().GetProperty("error")!.GetValue(result.Value)!;
+        (string)result.Value!.GetType().GetProperty("error")!.GetValue(result.Value)!;
 
     /// <summary>ActionResult&lt;T&gt; wraps NotFound()/BadRequest() in its <c>Result</c> slot; unwrap it.</summary>
     private static IActionResult Unwrap(ActionResult<PrintProjectDto> result) =>
