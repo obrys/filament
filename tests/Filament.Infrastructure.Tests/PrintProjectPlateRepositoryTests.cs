@@ -59,7 +59,9 @@ public class PrintProjectPlateRepositoryTests : IAsyncLifetime
     }
 
     private int Count(string table, string where = "1=1") =>
+#pragma warning disable EF1002 // table and where are fixed test literals, never user input (identifiers can't be parameterized)
         _db.Database.SqlQueryRaw<int>($"SELECT COUNT(*) AS `Value` FROM {table} WHERE {where}").AsEnumerable().Single();
+#pragma warning restore EF1002
 
     private Task<ProjectPlate> AddPlateAsync(string projectId, string id, string name, string typeId = "FT1") =>
         _repo.AddPlateAsync(projectId, new ProjectPlate

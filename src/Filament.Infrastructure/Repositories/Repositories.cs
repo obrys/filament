@@ -559,11 +559,11 @@ public sealed class PrintProjectRepository : IPrintProjectRepository
     /// spool from its remaining events, so cached state/remaining/last-used stay consistent
     /// (mirroring ApplyLifecycleAsync). The caller saves.
     /// </summary>
-    private async Task RemovePrintEventsAsync(IReadOnlyCollection<string> printIds, CancellationToken ct)
+    private async Task RemovePrintEventsAsync(List<string> printIds, CancellationToken ct)
     {
         if (printIds.Count == 0) return;
         var removedEvents = await _db.SpoolEvents
-            .Where(e => printIds.Contains(e.ProjectPrintId))
+            .Where(e => e.ProjectPrintId != null && printIds.Contains(e.ProjectPrintId))
             .ToListAsync(ct);
         var spoolIds = removedEvents.Select(e => e.SpoolId).Distinct().ToList();
         if (spoolIds.Count > 0)

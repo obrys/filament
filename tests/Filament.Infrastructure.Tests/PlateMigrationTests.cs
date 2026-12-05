@@ -1,3 +1,4 @@
+using System.Globalization;
 using Filament.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -43,12 +44,12 @@ public class PlateMigrationTests
     public async Task Migration_creates_Plate1_with_types_and_links_prints()
     {
         // A scratch database (root) so the shared "filament" database used by the other tests is untouched.
-        using (var admin = _fixture.CreateRootContext("mysql"))
+        using (var admin = MariaDbFixture.CreateRootContext("mysql"))
         {
             await admin.Database.ExecuteSqlRawAsync($"DROP DATABASE IF EXISTS {Database}");
             await admin.Database.ExecuteSqlRawAsync($"CREATE DATABASE {Database}");
         }
-        using var db = _fixture.CreateRootContext(Database);
+        using var db = MariaDbFixture.CreateRootContext(Database);
 
         // 1. Previous schema, legacy-shaped data.
         await db.GetService<IMigrator>().MigrateAsync(PreviousMigration);
@@ -82,8 +83,8 @@ public class PlateMigrationTests
         Assert.All(plates, p =>
         {
             Assert.Equal("Plate 1", p["Name"]);
-            Assert.Equal(0, Convert.ToInt32(p["Position"]));
-            Assert.Equal(0, Convert.ToInt32(p["IsArchived"]));
+            Assert.Equal(0, Convert.ToInt32(p["Position"], CultureInfo.InvariantCulture));
+            Assert.Equal(0, Convert.ToInt32(p["IsArchived"], CultureInfo.InvariantCulture));
         });
         Assert.Equal(new[] { "PA", "PB" }, plates.Select(p => (string)p["ProjectId"]!).ToArray());
 
@@ -92,7 +93,7 @@ public class PlateMigrationTests
             "SELECT t.PlateId, pl.ProjectId, t.FilamentTypeId, t.Grams FROM print_project_types t JOIN project_plates pl ON pl.Id = t.PlateId ORDER BY pl.ProjectId, t.FilamentTypeId");
         Assert.Equal(
             new[] { "PA/T1/100", "PA/T2/50", "PB/T1/30" },
-            types.Select(t => $"{t["ProjectId"]}/{t["FilamentTypeId"]}/{Convert.ToInt32(t["Grams"])}").ToArray());
+            types.Select(t => $"{t["ProjectId"]}/{t["FilamentTypeId"]}/{Convert.ToInt32(t["Grams"], CultureInfo.InvariantCulture)}").ToArray());
 
         // 5. Every print (enabled or undone) is linked to its project's plate.
         var prints = await Query(db,
@@ -104,12 +105,12 @@ public class PlateMigrationTests
             Assert.Equal("PA", p["ProjectId"]);
             Assert.Equal("PA", p["PrintProjectId"]);
         });
-        Assert.Equal(new[] { 0, 1 }, prints.Select(p => Convert.ToInt32(p["IsDisabled"])).ToArray());
+        Assert.Equal(new[] { 0, 1 }, prints.Select(p => Convert.ToInt32(p["IsDisabled"], CultureInfo.InvariantCulture)).ToArray());
 
         // 6. Spool events and their print links are untouched.
         var events = await Query(db, "SELECT ProjectPrintId, DeltaGrams, IsDisabled FROM spool_events ORDER BY ProjectPrintId");
         Assert.Equal(new[] { "PR1", "PR2" }, events.Select(e => (string)e["ProjectPrintId"]!).ToArray());
-        Assert.Equal(new[] { -100, -50 }, events.Select(e => Convert.ToInt32(e["DeltaGrams"])).ToArray());
+        Assert.Equal(new[] { -100, -50 }, events.Select(e => Convert.ToInt32(e["DeltaGrams"], CultureInfo.InvariantCulture)).ToArray());
 
         // 7. The new schema is usable: deleting a plate cascades to its type lines and prints
         //    once its events are gone (the same order the repository uses).
@@ -118,7 +119,7 @@ public class PlateMigrationTests
         Assert.Empty(await Query(db, "SELECT 1 FROM project_prints"));
         Assert.Single(await Query(db, "SELECT 1 FROM print_project_types"));
 
-        using var admin2 = _fixture.CreateRootContext("mysql");
+        using var admin2 = MariaDbFixture.CreateRootContext("mysql");
         await admin2.Database.ExecuteSqlRawAsync($"DROP DATABASE IF EXISTS {Database}");
     }
 }
