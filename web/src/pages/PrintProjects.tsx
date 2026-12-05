@@ -1,12 +1,47 @@
 import { useEffect, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { api, type PrintProject, type FilamentType } from '../api/client'
 import { onChange } from '../realtime/useChangeStream'
 import { ProjectForm } from '../components/ProjectForm'
+import { PrintsTab } from '../components/PrintsTab'
 import { TypeLine } from '../components/spool-bits'
 import { IconArchive, IconClose, IconInbox, IconPencil, IconPlus, IconPrinter, IconTrash } from '../components/icons'
 
+/** Dialog listing the active plates of a project (in plate order); choosing one opens its print page. */
+function PlateChooser({ project, onClose }: { project: PrintProject; onClose: () => void }) {
+  const active = project.plates.filter(p => !p.isArchived)
+  return (
+    <div className="version-overlay">
+      <div className="card print-dialog" role="dialog" aria-label="Choose plate">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+          <h2 style={{ margin: 0 }}>Choose a plate to print</h2>
+          <span className="spacer" />
+          <button className="icon-btn" onClick={onClose} aria-label="Close"><IconClose /></button>
+        </div>
+        <p className="muted">{project.title}</p>
+        <div className="plate-chooser" data-testid="plate-chooser">
+          {active.map(p => (
+            <Link key={p.id} to={`/print-projects/${project.id}/plates/${p.id}/print`} className="button-link plate-chooser__item"
+              data-testid="chooser-plate">
+              <IconPrinter style={{ width: 16, height: 16 }} /> {p.name}
+            </Link>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
 export function PrintProjects() {
+  const [params, setParams] = useSearchParams()
+  const tab = params.get('tab') === 'prints' ? 'prints' : 'projects'
+  const selectTab = (next: 'projects' | 'prints') => {
+    const p = new URLSearchParams(params)
+    if (next === 'prints') p.set('tab', 'prints'); else p.delete('tab')
+    setParams(p)
+  }
+  const [chooser, setChooser] = useState<PrintProject | null>(null)
+  const [printCount, setPrintCount] = useState<number | null>(null)
   const [projects, setProjects] = useState<PrintProject[]>([])
   const [types, setTypes] = useState<Record<string, FilamentType>>({})
   const [showArchived, setShowArchived] = useState(false)
@@ -41,17 +76,49 @@ export function PrintProjects() {
     await act(() => api.printProjects.delete(p.id))
   }
 
+  // The project-level Print action: a direct link with exactly one active plate, a plate chooser
+  // with several, nothing for an archived project or one without an active plate.
+  const printTarget = (p: PrintProject) => {
+    if (p.isArchived) return null
+    const active = p.plates.filter(pl => !pl.isArchived)
+    if (active.length === 0) return null
+    if (active.length === 1) {
+      return (
+        <Link to={`/print-projects/${p.id}/plates/${active[0].id}/print`} className="link" title="Print">
+          <IconPrinter style={{ width: 15, height: 15 }} /> Print
+        </Link>
+      )
+    }
+    return (
+      <button className="link" title="Print" onClick={() => setChooser(p)}>
+        <IconPrinter style={{ width: 15, height: 15 }} /> Print
+      </button>
+    )
+  }
+
   return (
     <>
       <div className="page-head">
         <div>
           <h1>Print projects</h1>
           <p className="page-head__sub">
-            {projects.length} project{projects.length === 1 ? '' : 's'} in view — reusable patterns for entering prints.
+            {tab === 'prints'
+              ? `${printCount ?? 0} print${printCount === 1 ? '' : 's'} across all projects and plates.`
+              : `${projects.length} project${projects.length === 1 ? '' : 's'} in view — reusable plates for entering prints.`}
           </p>
         </div>
       </div>
 
+      <div className="tabs" role="tablist" data-testid="project-tabs">
+        <button role="tab" aria-selected={tab === 'projects'} className={`tab${tab === 'projects' ? ' tab--active' : ''}`}
+          onClick={() => selectTab('projects')}>Projects</button>
+        <button role="tab" aria-selected={tab === 'prints'} className={`tab${tab === 'prints' ? ' tab--active' : ''}`}
+          onClick={() => selectTab('prints')}>Prints</button>
+      </div>
+
+      {tab === 'prints' && <PrintsTab onCount={setPrintCount} />}
+
+      {tab === 'projects' && <>
       <div className="toolbar">
         <button onClick={() => setShowForm(s => !s)}>
           {showForm ? <><IconClose /> Close</> : <><IconPlus /> New project</>}
@@ -72,7 +139,7 @@ export function PrintProjects() {
       <div className="card card--flush table-wrap" style={{ marginTop: '1rem' }}>
         <table>
           <thead>
-            <tr><th>Project</th><th>Types</th><th>Last activity</th><th></th></tr>
+            <tr><th>Project</th><th>Plates</th><th>Last activity</th><th></th></tr>
           </thead>
           <tbody>
             {projects.map(p => (
@@ -81,25 +148,28 @@ export function PrintProjects() {
                   <Link to={`/print-projects/${p.id}`} className="project-title">{p.title}</Link>{' '}
                   {p.isArchived && <span className="badge badge--archived">Archived</span>}
                 </td>
-                <td data-label="Types">
-                  {p.types.map(t => {
-                    const ft = types[t.filamentTypeId]
-                    return (
-                      <div key={t.filamentTypeId}>
-                        {ft ? <TypeLine type={ft} /> : <span className="mono muted">{t.filamentTypeId}</span>}
-                        <span className="muted"> · {t.grams} g</span>
-                      </div>
-                    )
-                  })}
+                <td data-label="Plates" data-testid="plate-summary">
+                  {p.plates.filter(pl => !pl.isArchived).map(pl => (
+                    <div key={pl.id} className="plate-summary__line">
+                      <strong>{pl.name}:</strong>{' '}
+                      {pl.types.map((t, i) => {
+                        const ft = types[t.filamentTypeId]
+                        return (
+                          <span key={t.filamentTypeId}>
+                            {i > 0 && <span className="muted">, </span>}
+                            {ft ? <TypeLine type={ft} /> : <span className="mono muted">{t.filamentTypeId}</span>}
+                            <span className="muted"> · {t.grams} g</span>
+                          </span>
+                        )
+                      })}
+                    </div>
+                  ))}
+                  {p.plates.every(pl => pl.isArchived) && <span className="muted">No active plates</span>}
                 </td>
                 <td data-label="Last activity" className="muted mono">{new Date(p.effectiveAt).toLocaleString()}</td>
                 <td data-label="">
                   <span className="row-actions">
-                    {!p.isArchived && (
-                      <Link to={`/print-projects/${p.id}/print`} className="link" title="Print">
-                        <IconPrinter style={{ width: 15, height: 15 }} /> Print
-                      </Link>
-                    )}
+                    {printTarget(p)}
                     {!p.isArchived && (
                       <Link to={`/print-projects/${p.id}?edit=1`} className="link" title="Edit">
                         <IconPencil style={{ width: 15, height: 15 }} /> Edit
@@ -127,6 +197,9 @@ export function PrintProjects() {
           </div>
         )}
       </div>
+      </>}
+
+      {chooser && <PlateChooser project={chooser} onClose={() => setChooser(null)} />}
     </>
   )
 }

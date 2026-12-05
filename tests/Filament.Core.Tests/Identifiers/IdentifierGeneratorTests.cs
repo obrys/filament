@@ -54,4 +54,16 @@ public class IdentifierGeneratorTests
                 Assert.Contains(c, IdentifierGenerator.Alphabet);
         }
     }
+
+    [Fact]
+    public void NewPlateId_IsAUnique36CharUuidVersion7()
+    {
+        var ids = Enumerable.Range(0, 50).Select(_ => IdentifierGenerator.NewPlateId()).ToList();
+        Assert.Equal(50, ids.Distinct().Count());
+        Assert.All(ids, id =>
+        {
+            Assert.Equal(36, id.Length);
+            Assert.Equal('7', id[14]); // the version nibble of a UUID v7
+        });
+    }
 }

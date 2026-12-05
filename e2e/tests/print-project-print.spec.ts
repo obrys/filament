@@ -28,6 +28,9 @@ const ev = (part: { kind: SeedEvent['kind']; deltaGrams: number; ago: number }):
 // SA open 1000 g (TA), SB sealed 1000 g (TA), SC finished 500 g left (TA), SD open 1000 g (TB);
 // project PP with TA 100 g + TB 50 g.
 const PROJECT = 'PPR'
+// A seeded project's default "Plate 1" has the project's id (the shape the migration produces).
+const PLATE = PROJECT
+const PRINT_PATH = `/print-projects/${PROJECT}/plates/${PLATE}/print`
 async function seedFixture() {
   await seedType({ id: 'TA', brand: 'AlphaBrand', material: 'PLA', type: 'Smooth', color: 'Red' })
   await seedType({ id: 'TB', brand: 'BetaBrand', material: 'PETG', type: 'Basic', color: 'Blue' })
@@ -103,15 +106,15 @@ async function otherSpools(page: Page, i: number) {
   return page.getByRole('dialog', { name: 'Other spools' })
 }
 
-// AC-7 — Print from the detail page and from a list row opens the print page: one slot per
+// 008 AC-7 — Print from the detail page and from a list row opens the print page: one slot per
 // defined type, listing that type's open and sealed non-finished spools, grams pre-filled.
-test('AC-7: print page has one slot per type with that type open+sealed spools and pre-filled grams', async ({ page }) => {
+test('008 AC-7: print page has one slot per type with that type open+sealed spools and pre-filled grams', async ({ page }) => {
   await seedFixture()
 
   // From the detail page.
   await page.goto(`/print-projects/${PROJECT}`)
   await page.getByRole('link', { name: 'Print', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}/print`))
+  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}/plates/${PLATE}/print`))
 
   const slots = page.getByTestId('project-slot')
   await expect(slots).toHaveCount(2)
@@ -134,15 +137,15 @@ test('AC-7: print page has one slot per type with that type open+sealed spools a
   // From a list row: the same print page.
   await page.goto('/print-projects')
   await page.locator('tbody tr', { hasText: 'Benchy' }).getByRole('link', { name: 'Print', exact: true }).click()
-  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}/print`))
+  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}/plates/${PLATE}/print`))
   await expect(page.getByTestId('project-slot')).toHaveCount(2)
 })
 
-// AC-8 — "Other spools" lists every non-finished spool of any type; facet filters narrow it;
+// 008 AC-8 — "Other spools" lists every non-finished spool of any type; facet filters narrow it;
 // choosing a different type's spool fills the slot with grams still pre-filled and editable.
-test('AC-8: other-spools dialogue lists all non-finished spools, facet-filters, fills a different-type slot', async ({ page }) => {
+test('008 AC-8: other-spools dialogue lists all non-finished spools, facet-filters, fills a different-type slot', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   const dialog = await otherSpools(page, 0)
   // SA, SB, SD — the finished SC is absent.
@@ -168,10 +171,10 @@ test('AC-8: other-spools dialogue lists all non-finished spools, facet-filters, 
   await expect(slotGrams(page, 0, 'TA')).toHaveValue('80')
 })
 
-// AC-9 — the same spool backing two slots: the balance drops by the sum of both slots' grams.
-test('AC-9: same spool in two slots consumes the sum of both slots', async ({ page }) => {
+// 008 AC-9 — the same spool backing two slots: the balance drops by the sum of both slots' grams.
+test('008 AC-9: same spool in two slots consumes the sum of both slots', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   await pickFromSlot(page, 0, 'SA') // 100 g
   const dialog = await otherSpools(page, 1)
@@ -194,11 +197,11 @@ test('AC-9: same spool in two slots consumes the sum of both slots', async ({ pa
   await expect(page.locator('tr.event--project')).toHaveCount(2)
 })
 
-// AC-10a — an unfilled slot or a 0 g slot blocks confirmation with a visible error; nothing is
+// 008 AC-10a — an unfilled slot or a 0 g slot blocks confirmation with a visible error; nothing is
 // consumed.
-test('AC-10a: unfilled slot and 0 g slot block confirmation visibly, nothing consumed', async ({ page }) => {
+test('008 AC-10a: unfilled slot and 0 g slot block confirmation visibly, nothing consumed', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   // Unfilled slot.
   await expect(page.getByTestId('confirm-print')).toBeDisabled()
@@ -218,11 +221,11 @@ test('AC-10a: unfilled slot and 0 g slot block confirmation visibly, nothing con
   expect(await printCount(page)).toBe(0)
 })
 
-// AC-10b — two slots on one spool whose summed grams exceed its balance block confirmation
+// 008 AC-10b — two slots on one spool whose summed grams exceed its balance block confirmation
 // visibly; nothing is consumed.
-test('AC-10b: summed over-balance across a spool slots blocks confirmation, nothing consumed', async ({ page }) => {
+test('008 AC-10b: summed over-balance across a spool slots blocks confirmation, nothing consumed', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   await pickFromSlot(page, 0, 'SA')
   const dialog = await otherSpools(page, 1)
@@ -237,12 +240,12 @@ test('AC-10b: summed over-balance across a spool slots blocks confirmation, noth
   expect(await printCount(page)).toBe(0)
 })
 
-// AC-11 — a valid print with one open and one sealed spool: balances drop, both spool histories
+// 008 AC-11 — a valid print with one open and one sealed spool: balances drop, both spool histories
 // gain project-linked rows without undo controls, the detail gains the print row on top, and the
 // sealed spool becomes open.
-test('AC-11: valid print consumes both spools, links history rows, sealed spool opens', async ({ page }) => {
+test('008 AC-11: valid print consumes both spools, links history rows, sealed spool opens', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   // One open spool (SD) and one sealed spool (SB) — the print must auto-open the sealed one.
   await pickFromSlot(page, 0, 'SB')
@@ -270,7 +273,7 @@ test('AC-11: valid print consumes both spools, links history rows, sealed spool 
   await page.goto('/spools/SB')
   const linked = page.locator('tr.event--project')
   await expect(linked).toHaveCount(1)
-  await expect(linked.getByRole('link', { name: 'Benchy' })).toBeVisible()
+  await expect(linked.getByRole('link', { name: 'Benchy :: Plate 1' })).toBeVisible()
   await expect(linked.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
   await expect(linked.getByRole('button', { name: 'Redo', exact: true })).toHaveCount(0)
   // The opening is a separate, ordinary Open event (not project-linked) that can be undone on its own.
@@ -282,11 +285,11 @@ test('AC-11: valid print consumes both spools, links history rows, sealed spool 
   await expect(page.locator('tr.event--project')).toHaveCount(1)
 })
 
-// AC-12 — undo displays the print and the spool rows as undone and restores balances; redo
+// 008 AC-12 — undo displays the print and the spool rows as undone and restores balances; redo
 // reverses; a redo rejected by a lifecycle guard keeps the print undone and balances unchanged.
-test('AC-12: undo/redo of a project print; a rejected redo keeps the print undone', async ({ page }) => {
+test('008 AC-12: undo/redo of a project print; a rejected redo keeps the print undone', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   await pickFromSlot(page, 0, 'SA')
   await pickFromSlot(page, 1, 'SD')
@@ -340,12 +343,12 @@ test('AC-12: undo/redo of a project print; a rejected redo keeps the print undon
   expect((await spoolById(page, 'SD')).remainingGrams).toBe(1000)
 })
 
-// AC-12 (sealed spool) — a print that opened a sealed spool logs the opening as its own spool
+// 008 AC-12 (sealed spool) — a print that opened a sealed spool logs the opening as its own spool
 // event: undoing the print leaves the spool open, redo works, and the opening can be undone on the
 // spool page on its own (which then makes a redo fail with the lifecycle guard's error).
-test('AC-12: the opening of a sealed spool is its own event; undo keeps it, redo works', async ({ page }) => {
+test('008 AC-12: the opening of a sealed spool is its own event; undo keeps it, redo works', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
 
   await pickFromSlot(page, 0, 'SB') // sealed
   await pickFromSlot(page, 1, 'SD')
@@ -384,9 +387,9 @@ test('AC-12: the opening of a sealed spool is its own event; undo keeps it, redo
   expect((await spoolById(page, 'SB')).remainingGrams).toBe(1000)
 })
 
-// AC-13 — click-through both ways with row highlighting: spool history -> project detail
+// 008 AC-13 — click-through both ways with row highlighting: spool history -> project detail
 // (print highlighted); project print -> spool detail (event highlighted).
-test('AC-13: two-way click-through with row highlighting', async ({ page }) => {
+test('008 AC-13: two-way click-through with row highlighting', async ({ page }) => {
   await seedFixture()
   await seedProjectPrint({
     projectId: PROJECT, printId: 'PR13', spoolId: 'SA', grams: 100, occurredAt: ago(1),
@@ -397,11 +400,11 @@ test('AC-13: two-way click-through with row highlighting', async ({ page }) => {
 
   // Spool history -> project detail, print row highlighted.
   await page.goto('/spools/SA')
-  const link = page.locator('tr.event--project').getByRole('link', { name: 'Benchy' })
+  const link = page.locator('tr.event--project').getByRole('link', { name: 'Benchy :: Plate 1' })
   await expect(link).toBeVisible()
-  await expect(link).toHaveAttribute('href', `/print-projects/${PROJECT}?highlight=PR13`)
+  await expect(link).toHaveAttribute('href', `/print-projects/${PROJECT}/plates/${PLATE}?highlight=PR13`)
   await link.click()
-  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}\\?highlight=PR13`))
+  await expect(page).toHaveURL(new RegExp(`/print-projects/${PROJECT}/plates/${PLATE}\\?highlight=PR13`))
   await expect(page.getByTestId('highlighted-print')).toHaveCount(1)
 
   // Project print -> spool detail, event row highlighted.
@@ -412,11 +415,11 @@ test('AC-13: two-way click-through with row highlighting', async ({ page }) => {
   await expect(page.getByTestId('highlighted-event')).toHaveCount(1)
 })
 
-// AC-16 — a print's consumption is in the dashboard's 30-day consumed figure for today; undoing
+// 008 AC-16 — a print's consumption is in the dashboard's 30-day consumed figure for today; undoing
 // it removes it again.
-test('AC-16: a print is in the current-day dashboard consumption; undo removes it', async ({ page }) => {
+test('008 AC-16: a print is in the current-day dashboard consumption; undo removes it', async ({ page }) => {
   await seedFixture()
-  await page.goto(`/print-projects/${PROJECT}/print`)
+  await page.goto(PRINT_PATH)
   await pickFromSlot(page, 0, 'SA') // 100 g
   await pickFromSlot(page, 1, 'SD') // 50 g
   await page.getByTestId('confirm-print').click()
@@ -435,4 +438,113 @@ test('AC-16: a print is in the current-day dashboard consumption; undo removes i
   await row.getByRole('button', { name: 'Undo', exact: true }).click()
   await expect(row).toHaveClass(/event-disabled/)
   expect(await usage()).toBe(0)
+})
+
+// ===================================================================================
+// 009 — plate-scoped printing, labels and the plate detail page
+// ===================================================================================
+
+// A project with two plates: "First" (TA 100 g + TB 50 g) and "Second" (TB 30 g).
+const TWO = 'PTWO'
+async function seedTwoPlates() {
+  await seedFixture()
+  await seedPrintProject({
+    id: TWO, title: 'Duo', createdAt: ago(3),
+    plates: [
+      { id: 'PT-1', name: 'First', types: [{ typeId: 'TA', grams: 100 }, { typeId: 'TB', grams: 50 }] },
+      { id: 'PT-2', name: 'Second', types: [{ typeId: 'TB', grams: 30 }] },
+    ],
+  })
+}
+
+// 009 AC-2 — in the spool history of a spool consumed by a migrated-shape print the row reads
+// "<project title> :: Plate 1".
+test('AC-2: spool history of a migrated-shape print reads "title :: Plate 1"', async ({ page }) => {
+  await seedFixture()
+  await seedProjectPrint({ projectId: PROJECT, printId: 'PRL', spoolId: 'SA', grams: 100, occurredAt: ago(1) })
+
+  await page.goto('/spools/SA')
+  const linked = page.locator('tr.event--project')
+  await expect(linked).toHaveCount(1)
+  await expect(linked.getByRole('link')).toHaveText('Benchy :: Plate 1')
+})
+
+// 009 AC-20 — the print page slots follow the plate's type lines with pre-filled grams; confirming
+// returns to the project detail with the new print on top, highlighted and labelled with the plate.
+test('AC-20: print page slots follow the plate and confirm returns to the highlighted project print', async ({ page }) => {
+  await seedTwoPlates()
+  await page.goto(`/print-projects/${TWO}/plates/PT-2/print`)
+
+  // "Second" has one type line (TB 30 g): one slot, grams pre-filled, only TB spools offered.
+  await expect(page.getByTestId('project-slot')).toHaveCount(1)
+  await expect(slotGrams(page, 0, 'TB')).toHaveValue('30')
+  await expect(slot(page, 0).locator('.spool-pick .id-pill')).toHaveText('SD')
+
+  await pickFromSlot(page, 0, 'SD')
+  await page.getByTestId('confirm-print').click()
+
+  await expect(page).toHaveURL(new RegExp(`/print-projects/${TWO}\\?highlight=`))
+  const top = page.locator('.card--flush tbody tr').first()
+  await expect(top).toHaveAttribute('data-testid', 'highlighted-print')
+  await expect(top.locator('.plate-link')).toHaveText('Second')
+  await expect(top).toContainText('−30 g')
+  expect((await spoolById(page, 'SD')).remainingGrams).toBe(970)
+
+  // The first plate still has its own two slots.
+  await page.goto(`/print-projects/${TWO}/plates/PT-1/print`)
+  await expect(page.getByTestId('project-slot')).toHaveCount(2)
+})
+
+// 009 AC-21 — a project print's spool history rows read "title :: plate", link to the plate detail
+// with the print highlighted, are visually distinguished and have no undo/redo.
+test('AC-21: spool history rows read "title :: plate", link to the plate with highlight, and have no undo', async ({ page }) => {
+  await seedTwoPlates()
+  await seedProjectPrint({ projectId: TWO, plateId: 'PT-2', printId: 'PR21', spoolId: 'SD', grams: 30, occurredAt: ago(1) })
+
+  await page.goto('/spools/SD')
+  const linked = page.locator('tr.event--project')
+  await expect(linked).toHaveCount(1)
+  const link = linked.getByRole('link')
+  await expect(link).toHaveText('Duo :: Second')
+  await expect(link).toHaveAttribute('href', `/print-projects/${TWO}/plates/PT-2?highlight=PR21`)
+  await expect(linked.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
+  await expect(linked.getByRole('button', { name: 'Redo', exact: true })).toHaveCount(0)
+  await expect(linked).toHaveClass(/event--project/)
+
+  await link.click()
+  await expect(page).toHaveURL(new RegExp(`/print-projects/${TWO}/plates/PT-2\\?highlight=PR21`))
+  await expect(page.getByTestId('highlighted-print')).toHaveCount(1)
+})
+
+// 009 AC-29 — the plate detail shows the name, a project link, the type lines and the plate's
+// prints; ?highlight marks the matching print row.
+test('AC-29: the plate detail shows name, project link, types and prints; ?highlight marks the print', async ({ page }) => {
+  await seedTwoPlates()
+  await seedProjectPrint({ projectId: TWO, plateId: 'PT-1', printId: 'PR29A', spoolId: 'SA', grams: 100, occurredAt: ago(2) })
+  await seedProjectPrint({ projectId: TWO, plateId: 'PT-2', printId: 'PR29B', spoolId: 'SD', grams: 30, occurredAt: ago(1) })
+
+  await page.goto(`/print-projects/${TWO}/plates/PT-1?highlight=PR29A`)
+  await expect(page.getByTestId('plate-title')).toContainText('First')
+  await expect(page.getByTestId('back-to-project')).toHaveAttribute('href', `/print-projects/${TWO}`)
+  await expect(page.getByTestId('plate-type')).toHaveCount(2)
+  await expect(page.getByTestId('plate-type').first()).toContainText('100 g')
+  await expect(page.getByTestId('plate-type').nth(1)).toContainText('50 g')
+
+  // Only this plate's print is listed, and it is the highlighted one.
+  await expect(page.locator('tbody tr[data-print-id]')).toHaveCount(1)
+  await expect(page.getByTestId('highlighted-print')).toHaveAttribute('data-print-id', 'PR29A')
+
+  // Without ?highlight nothing is marked.
+  await page.goto(`/print-projects/${TWO}/plates/PT-2`)
+  await expect(page.getByTestId('highlighted-print')).toHaveCount(0)
+  await expect(page.locator('tbody tr[data-print-id="PR29B"]')).toHaveCount(1)
+})
+
+// 009 AC-30 — the former project-level print route no longer shows a print page.
+test('AC-30: /print-projects/<id>/print no longer shows a print page', async ({ page }) => {
+  await seedFixture()
+  await page.goto(`/print-projects/${PROJECT}/print`)
+  await expect(page.getByTestId('project-slot')).toHaveCount(0)
+  await expect(page.getByTestId('confirm-print')).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: /^Print / })).toHaveCount(0)
 })

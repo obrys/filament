@@ -1336,3 +1336,40 @@ tr.clickable-row:hover td { background: var(--accent-wash); }
 ::-webkit-scrollbar-track { background: transparent; }
 ::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: var(--border-strong); background-clip: content-box; }
+
+/* ---------- Project plates (009) ---------- */
+
+/* Tabs of the print projects page: Projects | Prints. */
+.tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+.tab {
+  background: transparent; color: var(--muted); border: 0; border-bottom: 2px solid transparent;
+  border-radius: 0; padding: 0.5rem 1rem; font-weight: 600; cursor: pointer; box-shadow: none;
+}
+.tab:hover { color: var(--fg); }
+.tab--active { color: var(--fg); border-bottom-color: var(--accent); }
+
+/* Plate list on the project detail: one sortable row per plate. */
+.plate-list { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
+.plate-row {
+  display: flex; align-items: flex-start; gap: 0.75rem; flex-wrap: wrap;
+  padding: 0.7rem 0.85rem; border: 1px solid var(--border); border-radius: var(--r);
+  background: var(--surface-2, var(--bg-elevated));
+}
+.plate-row--archived { opacity: 0.75; border-style: dashed; }
+.plate-row__body { flex: 1; min-width: 14rem; }
+.plate-row__title { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.25rem; }
+.plate-link { font-weight: 700; }
+.plate-types > div { margin: 0.1rem 0; }
+.plate-handle {
+  background: transparent; border: 0; padding: 0.25rem; color: var(--muted); cursor: grab;
+  touch-action: none; box-shadow: none; display: inline-flex; align-items: center;
+}
+.plate-handle:hover, .plate-handle:focus-visible { color: var(--fg); }
+.plate-handle:active { cursor: grabbing; }
+.plate-rename { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.plate-rename input { min-width: 12rem; }
+.plate-summary__line { margin: 0.1rem 0; }
+.plate-chooser { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.75rem; }
+.plate-chooser__item { justify-content: flex-start; }
+.plate-row .row-actions { display: inline-flex; flex-wrap: wrap; gap: 0.25rem 0.9rem; align-items: center; }
+[data-testid="plates-section"] { margin-bottom: 1.25rem; }

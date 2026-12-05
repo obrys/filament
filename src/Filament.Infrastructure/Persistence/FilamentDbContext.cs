@@ -11,6 +11,7 @@ public sealed class FilamentDbContext : DbContext
     internal DbSet<SpoolEntity> Spools => Set<SpoolEntity>();
     internal DbSet<SpoolEventEntity> SpoolEvents => Set<SpoolEventEntity>();
     internal DbSet<PrintProjectEntity> PrintProjects => Set<PrintProjectEntity>();
+    internal DbSet<ProjectPlateEntity> ProjectPlates => Set<ProjectPlateEntity>();
     internal DbSet<PrintProjectTypeEntity> PrintProjectTypes => Set<PrintProjectTypeEntity>();
     internal DbSet<ProjectPrintEntity> ProjectPrints => Set<ProjectPrintEntity>();
 
@@ -78,15 +79,31 @@ public sealed class FilamentDbContext : DbContext
             e.Property(x => x.Url).HasMaxLength(1024);
             e.Property(x => x.IsArchived).HasDefaultValue(false);
         });
+        modelBuilder.Entity<ProjectPlateEntity>(e =>
+        {
+            e.ToTable("project_plates");
+            e.HasKey(x => x.Id);
+            e.Property(x => x.Id).HasMaxLength(36);
+            e.Property(x => x.ProjectId).HasMaxLength(36).IsRequired();
+            e.Property(x => x.Name).HasMaxLength(256).IsRequired();
+            e.Property(x => x.IsArchived).HasDefaultValue(false);
+            e.HasOne(x => x.Project)
+             .WithMany(p => p.Plates)
+             .HasForeignKey(x => x.ProjectId)
+             .OnDelete(DeleteBehavior.Cascade);
+            // Name uniqueness (case-insensitive) is enforced by PrintProjectRules, not by the
+            // database, because it would depend on the server collation.
+            e.HasIndex(x => new { x.ProjectId, x.Position });
+        });
         modelBuilder.Entity<PrintProjectTypeEntity>(e =>
         {
             e.ToTable("print_project_types");
             e.HasKey(x => x.Id);
-            e.Property(x => x.ProjectId).HasMaxLength(36).IsRequired();
+            e.Property(x => x.PlateId).HasMaxLength(36).IsRequired();
             e.Property(x => x.FilamentTypeId).HasMaxLength(8).IsRequired();
-            e.HasOne(x => x.Project)
+            e.HasOne(x => x.Plate)
              .WithMany(p => p.Types)
-             .HasForeignKey(x => x.ProjectId)
+             .HasForeignKey(x => x.PlateId)
              .OnDelete(DeleteBehavior.Cascade);
             // Restrict: a filament type used by a project definition cannot be deleted — the
             // project must be archived and deleted first (the types repository rejects it with 409).
@@ -94,7 +111,7 @@ public sealed class FilamentDbContext : DbContext
              .WithMany()
              .HasForeignKey(x => x.FilamentTypeId)
              .OnDelete(DeleteBehavior.Restrict);
-            e.HasIndex(x => new { x.ProjectId, x.FilamentTypeId }).IsUnique();
+            e.HasIndex(x => new { x.PlateId, x.FilamentTypeId }).IsUnique();
         });
         modelBuilder.Entity<ProjectPrintEntity>(e =>
         {
@@ -102,10 +119,15 @@ public sealed class FilamentDbContext : DbContext
             e.HasKey(x => x.Id);
             e.Property(x => x.Id).HasMaxLength(36);
             e.Property(x => x.ProjectId).HasMaxLength(36).IsRequired();
+            e.Property(x => x.PlateId).HasMaxLength(36).IsRequired();
             e.Property(x => x.IsDisabled).HasDefaultValue(false);
             e.HasOne(x => x.Project)
              .WithMany(p => p.Prints)
              .HasForeignKey(x => x.ProjectId)
+             .OnDelete(DeleteBehavior.Cascade);
+            e.HasOne(x => x.Plate)
+             .WithMany(p => p.Prints)
+             .HasForeignKey(x => x.PlateId)
              .OnDelete(DeleteBehavior.Cascade);
             e.HasIndex(x => new { x.ProjectId, x.OccurredAt });
         });

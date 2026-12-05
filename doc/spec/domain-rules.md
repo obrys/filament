@@ -6,7 +6,9 @@
 erDiagram
     FILAMENT_TYPE ||--o{ SPOOL : categorizes
     SPOOL ||--|{ SPOOL_EVENT : records
-    PRINT_PROJECT ||--|{ PRINT_PROJECT_TYPE : defines
+    PRINT_PROJECT ||--o{ PROJECT_PLATE : "consists of"
+    PROJECT_PLATE ||--|{ PRINT_PROJECT_TYPE : defines
+    PROJECT_PLATE ||--o{ PROJECT_PRINT : "is printed as"
     PRINT_PROJECT ||--o{ PROJECT_PRINT : has
     PROJECT_PRINT ||--o{ SPOOL_EVENT : "consumes via"
     FILAMENT_TYPE {
@@ -55,15 +57,23 @@ erDiagram
         datetime archivedAt "optional"
         datetime createdAt
     }
+    PROJECT_PLATE {
+        string id PK "UUID v7"
+        string projectId FK
+        string name "max 256, unique per project"
+        int position
+        bool isArchived
+    }
     PRINT_PROJECT_TYPE {
         string id PK
-        string projectId FK
-        string filamentTypeId FK "unique per project"
+        string plateId FK
+        string filamentTypeId FK "unique per plate"
         int grams "positive whole"
     }
     PROJECT_PRINT {
         string id PK "UUID v7"
         string projectId FK
+        string plateId FK
         datetime occurredAt
         bool isDisabled
     }
@@ -71,7 +81,7 @@ erDiagram
 
 A filament type represents a product/category, not stock. Multiple physical spools can share it. A spool cannot outlive its type in normal application operations: type deletion is rejected while it has any spools. Deleting a spool is allowed and deletes its events through the database foreign-key cascade; this is intended only for an incorrectly created spool. A spool with any active event other than `Created` cannot be deleted (rejected with `409`, in the API as well as the UI), which includes any enabled project print; once every such event is undone, deleting the spool also deletes its undone project prints as a whole, including their undone events on other spools, and re-evaluates those spools.
 
-Print projects reference filament types in the other direction: deleting a type is rejected (`409`) while any project definition lists it — the project must be archived and deleted first. Deleting a project cascades to its project prints; the linked spool events are deleted by the application before the prints, because the events' reference to a project print is restrictive.
+Print projects reference filament types in the other direction: deleting a type is rejected (`409`) while any plate, archived or not, lists it — the plate or project must be deleted first. Deleting a project cascades to its plates, type lines, and project prints; the linked spool events are deleted by the application before the prints, because the events' reference to a project print is restrictive.
 
 All weights are integer grams. The database limits type IDs and spool IDs to eight characters although generated IDs have fixed shorter lengths. Notes are limited to 1,024 characters; a print project name is limited to 256 characters and its URL to 1,024 characters.
 
@@ -84,7 +94,7 @@ Filament assigns random, uppercase identifiers and retries on the extremely unli
 | Filament type | 3 | `0123456789ABCDEFGHJKMNPQRSTVWXYZ` | 32,768 |
 | Spool | 4 | `0123456789ABCDEFGHJKMNPQRSTVWXYZ` | 1,048,576 |
 
-Print projects and project prints do not use short display IDs; they are identified by UUID v7 (36-character, time-ordered) strings.
+Print projects, plates, and project prints do not use short display IDs; they are identified by UUID v7 (36-character, time-ordered) strings.
 
 The alphabet is Crockford-Base32-like and omits visually confusing letters. For user-entered lookup normalization, whitespace, hyphens, and underscores are ignored; `I` and `L` normalize to `1`, `O` to `0`, and `U` to `V`. Stored/generated values are uppercase. Current HTTP path lookup uses the supplied ID directly, so API clients should send the stored canonical value.
 
@@ -138,18 +148,24 @@ The UI gives Finish visual emphasis at or below 5% of the initial net weight, bu
 
 ## Print projects
 
-A print project is a reusable pattern for a known print: a required title (max 256 characters), an optional multi-line description (max 1,024), an optional URL (max 1,024), and one or more filament type lines, each with a positive whole number of grams. A type appears at most once in a definition; every other validation violation is rejected with a 400.
+A print project is a known print made of one or more **plates**. It has a required title (max 256 characters), an optional multi-line description (max 1,024), an optional URL (max 1,024), an archived state, and an ordered list of plates. Each plate is the pattern of one print: a name, an order position, an archived state, and one or more filament type lines, each with a positive whole number of grams. A type appears at most once per plate (different plates may reuse it). Every validation violation is rejected with a 400.
 
-- **Effective date and list order.** A project's effective date is its `archivedAt` when archived, else its newest enabled project print, else its creation date; undone prints do not count. The list orders by the effective date, newest first, ties broken by title A–Z, then project ID. The ordering is computed in memory (single-user scale).
-- **Editing.** Editing replaces title, description, URL, and the type lines. Type and grams changes affect only future prints (the pre-filled print-page values); existing project prints keep their recorded spools and grams. An archived project cannot be edited.
-- **Archive and unarchive.** Archiving sets the archived flag and timestamp; unarchiving clears both. An archived project is read-only except for unarchiving: no printing, editing, or undo/redo of its prints.
-- **Delete.** Only an archived project with no enabled project prints can be deleted. Deletion removes the project, all of its project prints (including undone ones), and the linked spool events; spool balances and history stay consistent afterwards.
-- **Planning a print.** A print selection has exactly one slot per defined type (no skipping); every slot names a spool with at least 1 g. For each spool, the grams summed across all of its slots must not exceed its current remaining balance. Finished spools are rejected; a sealed spool is allowed and is opened by the print at the print's date/time through an explicit, ordinary `Opened` event that is not linked to the project print (so undoing or redoing the print never touches it, and the user can undo the opening separately on the spool page). The same spool may back several slots with separate grams, producing one print event per slot with the same date/time on that spool; the existing chronological tie-break order applies. All validation precedes any write, so a rejected print changes nothing.
-- **Project prints and undo/redo.** A project print is created with the confirmation date/time and one `Print` event per slot; all events share that date/time and reference the print. Spool events linked to a project print cannot be undone or redone individually (the spool API rejects it with `400`); undo and redo exist only on the print project page. A project print is immutable once created. Undo disables the print and all of its linked spool events together: the spool history rows display as undone and the balances are restored. Redo re-enables them; if a spool lifecycle guard rejects the redo (for example, the spool's `Opened` event was undone in the meantime), a clear error is shown and nothing changes — the print stays undone.
+- **Effective date and list order.** A project's effective date is its `archivedAt` when archived, else its newest enabled project print on any plate, else its creation date; undone prints do not count. The list orders by the effective date, newest first, ties broken by title A–Z, then project ID. The ordering is computed in memory (single-user scale).
+- **Creating and editing a project.** Creation takes the title, description, URL, and the type lines of the first plate, which is named "Plate 1". Editing a project changes title, description, and URL only; type lines are edited per plate. An archived project cannot be edited.
+- **Plate name.** Required, trimmed, at most 256 characters, and unique within the project case-insensitively, archived plates included. When no name is given, the default is "Plate N" for the smallest positive N not already used.
+- **Plate actions.** Plate changes take effect immediately (no combined save): add (appended at the end), rename, edit types, archive, unarchive, delete, and reorder. Editing a plate's types and grams affects only future prints (the pre-filled print-page values); existing project prints keep their recorded spools and grams.
+- **Archived plates.** An archived plate is read-only except for rename, unarchive, and delete: no type editing, printing, or undo/redo of its prints (rejected with `400`). A project may have all plates archived, or no plates after its last archived plate is deleted; printing is then unavailable.
+- **Delete plate.** Only an archived plate with no enabled prints. Deletion removes the plate, its type lines, its undone prints, and their linked spool events; spool balances and history stay consistent.
+- **Reordering.** The client submits the visible plates in their new order. Hidden archived plates keep their exact positions and the visible plates fill the slots the visible plates held.
+- **Archive and unarchive a project.** Archiving sets the archived flag and timestamp; unarchiving clears both. Plates' own archived flags are untouched. An archived project is read-only except for unarchiving: no adding, renaming, archiving, unarchiving, deleting, editing, reordering, or printing of plates, and no undo/redo of its prints.
+- **Delete a project.** Only an archived project with no enabled project prints on any plate can be deleted. Deletion removes the project, its plates, all project prints (including undone ones), and the linked spool events; spool balances and history stay consistent.
+- **Planning a print.** A print is made from one plate. The selection has exactly one slot per type line of that plate (no skipping); every slot names a spool with at least 1 g. For each spool, the grams summed across all of its slots must not exceed its current remaining balance. Finished spools are rejected; a sealed spool is allowed and is opened by the print at the print's date/time through an explicit, ordinary `Opened` event that is not linked to the project print (so undoing or redoing the print never touches it, and the user can undo the opening separately on the spool page). The same spool may back several slots with separate grams, producing one print event per slot with the same date/time on that spool; the existing chronological tie-break order applies. All validation precedes any write, so a rejected print changes nothing.
+- **Project prints and undo/redo.** A project print belongs to exactly one plate and is created with the confirmation date/time and one `Print` event per slot; all events share that date/time and reference the print. Spool events linked to a project print cannot be undone or redone individually (the spool API rejects it with `400`); undo and redo exist only on the print-project pages. A project print is immutable once created. Undo disables the print and all of its linked spool events together: the spool history rows display as undone and the balances are restored. Redo re-enables them; if a spool lifecycle guard rejects the redo (for example, the spool's `Opened` event was undone in the meantime), a clear error is shown and nothing changes — the print stays undone.
 - **Interaction with the rest of the ledger.** Project prints are ordinary enabled print events: they lower remaining grams, update the spool's `lastUsedAt`, and count toward the dashboard's 30-day consumption; undoing them removes them from consumption again.
-- **Spool history integration.** A spool event created by a project print carries its project-print reference, and the spool event list resolves the owning project's ID. In the UI such rows display the project title as a link, are visually distinguished, and have no undo/redo controls — undo/redo of a project print exists only on the project page.
+- **Spool history integration.** A spool event created by a project print carries its project-print reference, and the spool event list resolves the live project and plate names and IDs. Renaming the project or a plate changes the label everywhere. In the UI such rows display "project title :: plate name" as a link to the plate detail page, are visually distinguished, and have no undo/redo controls.
+- **Migration from 008.** On upgrade, each existing project received one plate "Plate 1" (not archived, reusing the project's ID) holding its former type lines, and every existing project print was linked to it; dates, undo state, and spool events were unchanged.
 
-See the completed [008 print project](../done/008-print-project/) change request for the full specification and rationale.
+See the completed [008 print project](../done/008-print-project/) and [009 project plates](../done/009-project-plates/) change requests for the full specifications and rationale.
 
 ## Derived-cache repair
 
