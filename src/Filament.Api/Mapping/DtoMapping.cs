@@ -1,4 +1,5 @@
 using Filament.Api.Dtos;
+using Filament.Core.Abstractions;
 using Filament.Core.Domain;
 using Filament.Core.Faceting;
 using Filament.Core.Services;
@@ -22,9 +23,14 @@ internal static class DtoMapping
             s.CreatedAt, s.OpenedAt, s.FinishedAt, s.LastUsedAt, s.Notes);
     }
 
-    public static SpoolEventDto ToDto(this SpoolEvent e, int? remainingAfterGrams, string? projectId = null) => new(
+    /// <summary>
+    /// Maps a spool event. For a project-linked event the live project title, plate and ids come
+    /// from <paramref name="link"/> (so renames are reflected); the stored name is the fallback.
+    /// </summary>
+    public static SpoolEventDto ToDto(this SpoolEvent e, int? remainingAfterGrams, PrintLink? link = null) => new(
         e.Id, e.SpoolId, e.Kind.ToString(), e.DeltaGrams, remainingAfterGrams, e.IsDisabled,
-        e.ProjectPrintId, projectId, e.ProjectName, e.ProjectUrl, e.Notes, e.OccurredAt);
+        e.ProjectPrintId, link?.ProjectId, link?.PlateId, link?.PlateName,
+        link?.ProjectTitle ?? e.ProjectName, e.ProjectUrl, e.Notes, e.OccurredAt);
 
     public static FacetsDto ToDto(this Facets f) => new(
         f.Brand.Select(ToDto).ToList(),
@@ -43,29 +49,40 @@ internal static class DtoMapping
         e.Id, e.SpoolId, -e.DeltaGrams,
         spoolType?.Brand, spoolType?.Material, spoolType?.Type, spoolType?.Color, spoolType?.ColorHex);
 
-    public static ProjectPrintDto ToDto(this ProjectPrint p, Func<string, FilamentType?> spoolTypeOf) => new(
-        p.Id, p.OccurredAt, p.IsDisabled,
+    public static ProjectPrintDto ToDto(
+        this ProjectPrint p, ProjectPlate plate, Func<string, FilamentType?> spoolTypeOf) => new(
+        p.Id, plate.Id, plate.Name, plate.IsArchived, p.OccurredAt, p.IsDisabled,
         p.Events
             .OrderBy(e => e.OccurredAt)
             .ThenBy(e => e.Id)
             .Select(e => e.ToDto(spoolTypeOf(e.SpoolId)))
             .ToList());
 
+    public static PrintProjectPlateDto ToDto(
+        this ProjectPlate plate, IEnumerable<ProjectPrint> projectPrints, Func<string, FilamentType?> typeOf) => new(
+        plate.Id, plate.ProjectId, plate.Name, plate.Position, plate.IsArchived,
+        projectPrints.Any(pr => pr.PlateId == plate.Id && !pr.IsDisabled),
+        plate.Types.Select(t => t.ToDto(typeOf(t.FilamentTypeId))).ToList());
+
     public static PrintProjectDto ToDto(
         this PrintProject p, Func<string, FilamentType?> typeOf, bool includePrints,
         Func<string, FilamentType?>? spoolTypeOf = null)
     {
         spoolTypeOf ??= _ => null;
+        var plates = p.Plates.ToDictionary(pl => pl.Id);
         return new PrintProjectDto(
             p.Id, p.Title, p.Description, p.Url, p.IsArchived, p.ArchivedAt, p.CreatedAt,
             PrintProjectRules.EffectiveDate(p),
             p.Prints.Any(x => !x.IsDisabled),
-            p.Types.Select(t => t.ToDto(typeOf(t.FilamentTypeId))).ToList(),
+            p.Plates
+                .OrderBy(pl => pl.Position).ThenBy(pl => pl.Id, StringComparer.Ordinal)
+                .Select(pl => pl.ToDto(p.Prints, typeOf))
+                .ToList(),
             includePrints
                 ? p.Prints
                     .OrderByDescending(pr => pr.OccurredAt)
                     .ThenByDescending(pr => pr.Id)
-                    .Select(pr => pr.ToDto(spoolTypeOf))
+                    .Select(pr => pr.ToDto(plates[pr.PlateId], spoolTypeOf))
                     .ToList()
                 : null);
     }

@@ -83,15 +83,11 @@ public sealed class SpoolsController : ControllerBase
         if (spool is null) return NotFound();
         var events = await _spools.ListEventsAsync(id, ct);
         var remainingAfter = SpoolLifecycle.RunningRemaining(spool.InitialNetGrams, events);
-        // Resolve the owning project of every project-linked event; an unresolvable id maps to null.
-        var projectIds = new Dictionary<string, string>();
-        foreach (var printId in events.Select(e => e.ProjectPrintId).Where(x => x is not null)!.Distinct())
-        {
-            var projectId = await _printProjects.GetProjectIdByPrintIdAsync(printId!, ct);
-            if (projectId is not null) projectIds[printId!] = projectId;
-        }
+        // Resolve the live project/plate names of every project-linked event; an unresolvable id maps to null.
+        var printIds = events.Select(e => e.ProjectPrintId).Where(x => x is not null).Select(x => x!).Distinct().ToList();
+        var links = await _printProjects.GetPrintLinksAsync(printIds, ct);
         return Ok(events
-            .Select(e => e.ToDto(remainingAfter[e.Id], e.ProjectPrintId is null ? null : projectIds.GetValueOrDefault(e.ProjectPrintId)))
+            .Select(e => e.ToDto(remainingAfter[e.Id], e.ProjectPrintId is null ? null : links.GetValueOrDefault(e.ProjectPrintId)))
             .ToList());
     }
 

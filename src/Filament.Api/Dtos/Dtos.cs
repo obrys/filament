@@ -70,6 +70,8 @@ public sealed record SpoolEventDto(
     bool IsDisabled,
     string? ProjectPrintId,
     string? ProjectId,
+    string? PlateId,
+    string? PlateName,
     string? ProjectName,
     string? ProjectUrl,
     string? Notes,
@@ -138,12 +140,25 @@ public sealed record ProjectPrintEventDto(
     string? Color,
     string? ColorHex);
 
-/// <summary>A single use of a print project, with the spools it consumed.</summary>
+/// <summary>A single use of a plate, with the spools it consumed.</summary>
 public sealed record ProjectPrintDto(
     string Id,
+    string PlateId,
+    string PlateName,
+    bool PlateIsArchived,
     DateTimeOffset OccurredAt,
     bool IsDisabled,
     IReadOnlyList<ProjectPrintEventDto> Events);
+
+/// <summary>A plate of a print project with its pattern (type lines).</summary>
+public sealed record PrintProjectPlateDto(
+    string Id,
+    string ProjectId,
+    string Name,
+    int Position,
+    bool IsArchived,
+    bool HasEnabledPrints,
+    IReadOnlyList<PrintProjectTypeDto> Types);
 
 /// <summary>A print project; <see cref="Prints"/> is populated on the detail endpoint only.</summary>
 public sealed record PrintProjectDto(
@@ -156,21 +171,54 @@ public sealed record PrintProjectDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset EffectiveAt,
     bool HasEnabledPrints,
-    IReadOnlyList<PrintProjectTypeDto> Types,
+    IReadOnlyList<PrintProjectPlateDto> Plates,
     IReadOnlyList<ProjectPrintDto>? Prints);
 
 /// <summary>The print project list result.</summary>
 public sealed record PrintProjectListDto(IReadOnlyList<PrintProjectDto> Items);
 
-/// <summary>One line of a project definition as submitted by the client.</summary>
+/// <summary>The plate detail: the plate, its project summary and the plate's own prints.</summary>
+public sealed record PlateDetailDto(
+    string ProjectId,
+    string ProjectTitle,
+    bool ProjectIsArchived,
+    PrintProjectPlateDto Plate,
+    IReadOnlyList<ProjectPrintDto> Prints);
+
+/// <summary>One row of the all-prints list: a print with its project context.</summary>
+public sealed record ProjectPrintListItemDto(
+    ProjectPrintDto Print,
+    string ProjectId,
+    string ProjectTitle,
+    bool ProjectIsArchived);
+
+/// <summary>The all-prints list result (newest first).</summary>
+public sealed record ProjectPrintListDto(IReadOnlyList<ProjectPrintListItemDto> Items);
+
+/// <summary>One line of a plate definition as submitted by the client.</summary>
 public sealed record PrintProjectTypeLineDto(string FilamentTypeId, int Grams);
 
-/// <summary>Create/update body for a print project.</summary>
+/// <summary>Create body for a print project; the type lines become the first plate "Plate 1".</summary>
 public sealed record CreatePrintProjectDto(
     string Title,
     string? Description,
     string? Url,
     IReadOnlyList<PrintProjectTypeLineDto> Types);
+
+/// <summary>Update body for a print project (project-level fields only).</summary>
+public sealed record UpdatePrintProjectDto(string Title, string? Description, string? Url);
+
+/// <summary>Add-plate body: a null/omitted name means the default "Plate N".</summary>
+public sealed record AddPlateDto(string? Name, IReadOnlyList<PrintProjectTypeLineDto> Types);
+
+/// <summary>Rename-plate body.</summary>
+public sealed record RenamePlateDto(string? Name);
+
+/// <summary>Replace the type lines of a plate.</summary>
+public sealed record UpdatePlateTypesDto(IReadOnlyList<PrintProjectTypeLineDto> Types);
+
+/// <summary>The new order of the (visible) plates.</summary>
+public sealed record ReorderPlatesDto(IReadOnlyList<string> PlateIds);
 
 /// <summary>One slot of a project print: the chosen spool and the grams to consume from it.</summary>
 public sealed record PrintSelectionDto(string SpoolId, int Grams);

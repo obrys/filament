@@ -21,6 +21,7 @@ public static class IdentifierGenerator
     /// display ids are introduced for them.
     /// </summary>
     public static string NewProjectId() => Guid.CreateVersion7().ToString("D");
+    public static string NewPlateId() => Guid.CreateVersion7().ToString("D");
     public static string NewProjectPrintId() => Guid.CreateVersion7().ToString("D");
 
     public static string Generate(int length)

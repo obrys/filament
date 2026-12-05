@@ -11,9 +11,10 @@ The SPA has these browser routes:
 | `/spools` | Spool list, facets, finished toggle, sort selector, creation, label selection with a print-copies dialog, and link to repair. |
 | `/spools/:id` | Spool details, current weights/status, lifecycle actions, spool deletion, and event history. |
 | `/spools/maintenance` | Re-evaluate all cached spool states. |
-| `/print-projects` | Print-project list: create form, "show archived" toggle (off by default), effective-date ordering, and per-row print, edit, archive/unarchive, and delete actions. |
-| `/print-projects/:id` | Project detail: title, description, URL as a clickable link, defined filament types with grams, the project prints section with per-print undo/redo, and print, edit, archive/unarchive, and delete actions. |
-| `/print-projects/:id/print` | Print page: one spool slot per defined type with the type's open and sealed non-finished spools and the defined grams pre-filled, an "other spools" dialogue (all non-finished spools, filterable by brand, material, type, and colour), editable grams, live validation, and confirmation. |
+| `/print-projects` | Two tabs, "Projects" (default) and "Prints" (`?tab=prints`, survives reload). Projects: create form, "show archived" toggle (off by default), effective-date ordering, and per-row print, edit, archive/unarchive, and delete actions. Prints: every print of every project and plate. |
+| `/print-projects/:id` | Project detail: title, description, URL as a clickable link, the plate list ("show archived" off by default, drag handles, per-plate actions, Add plate), the prints section of all plates with per-print undo/redo, and edit, archive/unarchive, and delete actions. |
+| `/print-projects/:id/plates/:plateId` | Plate detail: plate name, link to the project, type lines with grams, the plate's own prints with undo/redo, and print, edit types, rename, archive/unarchive, and delete actions. `?highlight=<printId>` marks and scrolls to a print. |
+| `/print-projects/:id/plates/:plateId/print` | Print page: one spool slot per type line of the plate with the type's open and sealed non-finished spools and the defined grams pre-filled, an "other spools" dialogue (all non-finished spools, filterable by brand, material, type, and colour), editable grams, live validation, and confirmation. For an archived plate or project it shows a notice and no confirmation. The former `/print-projects/:id/print` route no longer exists. |
 
 The web container serves the SPA and reverse-proxies `/api/` and `/ws/` to the API. Browser history routes resolve to `index.html`. Hashed assets are cached for one year; the HTML shell is deliberately not cached, so a deploy can load a matching client bundle.
 
@@ -21,26 +22,32 @@ The dashboard's consumption graph is a hand-built inline-SVG plot (no charting l
 
 ## Print projects UI
 
-The main navigation gains a "Print projects" item after "Spools". The list shows, per row, the title (linked to the detail page), a compact summary of the defined types with grams, the effective date, an archived marker when archived, and the row actions. The "show archived" toggle, off by default, reveals archived projects; archive, unarchive, and delete each require a confirmation dialogue.
+The main navigation gains a "Print projects" item after "Spools". The `/print-projects` page has the tabs "Projects" and "Prints".
 
-On the print page, a slot may be filled with a spool of a different type through the "other spools" dialogue, and the same spool may back several slots with separate grams. Confirmation is blocked with a visible error — and nothing is consumed — while any slot is unfilled or has 0 g, or while a spool's summed grams across its slots exceed its remaining balance. A sealed spool used in the print is opened by it through a separate `Opened` spool event. After confirmation the user returns to the project detail page, where the new print appears at the top of the project prints section, highlighted.
+**Projects tab.** The list shows, per row, the title (linked to the detail page), a compact per-plate summary, the effective date, an archived marker when archived, and the row actions. The "show archived" toggle, off by default, reveals archived projects; archive, unarchive, and delete each require a confirmation dialogue. The Print action appears only for a non-archived project with at least one active plate: with one active plate it opens that plate's print page, with several it opens a chooser listing the active plates in plate order.
 
-The two pages link through each other with row highlighting: a project-linked row in a spool's history links to `/print-projects/<projectId>?highlight=<projectPrintId>`, and a spool shown in a project print links to `/spools/<spoolId>?highlight=<spoolEventId>`. The highlighted row is marked and scrolled into view. Project-linked history rows are visually distinguished from regular print rows and carry no undo/redo controls; undo and redo of a project print live only in the project prints section. See the completed [008 print project](../done/008-print-project/) change request for the full specification.
+**Prints tab.** A table of every project print, archived projects and plates included, newest first, with date/time, project link, plate link, spools with grams, and an Active/Undone status. Undo and redo are offered except for prints of an archived project or plate; a rejected redo shows an error and leaves the print undone. An empty state is shown without prints.
+
+**Project detail.** The plate list is in plate order and reorderable by drag and drop (`@dnd-kit`: mouse, touch, and keyboard); each reorder is persisted immediately. A plate row shows the name (linked to the plate detail), its type lines with grams, an archived marker, and the actions Print and Edit types (active plates), Rename, Archive/Unarchive, and Delete (archived plates; disabled while the plate has enabled prints). "Add plate" takes an optional name and at least one type line. Plate archive, unarchive, and delete require confirmation, and validation errors from plate forms are shown inline. An archived project offers none of these plate actions. An empty plates state is shown when no plate is visible or none exists.
+
+On the print page, a slot may be filled with a spool of a different type through the "other spools" dialogue, and the same spool may back several slots with separate grams. Confirmation is blocked with a visible error — and nothing is consumed — while any slot is unfilled or has 0 g, or while a spool's summed grams across its slots exceed its remaining balance. A sealed spool used in the print is opened by it through a separate `Opened` spool event. After confirmation the user returns to the project detail page, where the new print appears at the top of the prints section, labelled with its plate and highlighted.
+
+The pages link through each other with row highlighting: a project-linked row in a spool's history reads "project title :: plate name" and links to `/print-projects/<projectId>/plates/<plateId>?highlight=<projectPrintId>`, and a spool shown in a project print links to `/spools/<spoolId>?highlight=<spoolEventId>`. The highlighted row is marked and scrolled into view. Project-linked history rows are visually distinguished from regular print rows and carry no undo/redo controls; undo and redo of a project print live only in the print-project pages. See the completed [008 print project](../done/008-print-project/) and [009 project plates](../done/009-project-plates/) change requests for the full specifications.
 
 ## HTTP API
 
-The API uses JSON and serializes enum values as strings. Successful mutations notify connected WebSocket clients. Standard error behavior is `404` for an unknown resource, `400` for invalid lifecycle input or a rejected print-project operation (definition validation, an unknown filament type in a definition, printing or editing an archived project, an unfilled or 0 g slot, an over-balance selection, the delete guard, and a redo rejected by a spool lifecycle guard), and `409` when a type with spools or a type used by a print project is deleted, or a spool with active events is deleted. Malformed print-project and print bodies are rejected with `400`. The development environment exposes an OpenAPI document at `/openapi/v1.json`.
+The API uses JSON and serializes enum values as strings. Successful mutations notify connected WebSocket clients. Standard error behavior is `404` for an unknown resource, `400` for invalid lifecycle input or a rejected print-project operation (definition and plate-name validation, an unknown filament type in a definition, printing, editing, or undoing/redoing on an archived project or plate, an unfilled or 0 g slot, an over-balance selection, the project and plate delete guards, and a redo rejected by a spool lifecycle guard), and `409` when a type with spools or a type used by a project plate is deleted, or a spool with active events is deleted. Malformed print-project and print bodies are rejected with `400`. The development environment exposes an OpenAPI document at `/openapi/v1.json`.
 
 | Method and path | Behavior |
 |---|---|
 | `GET /api/filament-types` | List types and facets. Repeat `brand`, `material`, `type`, and `color` query keys to filter. |
-| `GET/PUT/DELETE /api/filament-types/{id}` | Read, replace, or delete a type. Deletion fails if any spool or print project references it. |
+| `GET/PUT/DELETE /api/filament-types/{id}` | Read, replace, or delete a type. Deletion fails if any spool or project plate (archived or not) references it. |
 | `POST /api/filament-types` | Create a type; the server assigns its ID. |
 | `GET /api/spools` | List spools and facets. Supports `filamentTypeId`, `includeFinished`, `sort`, and the shared facet keys. |
 | `GET /api/spools/{id}` | Read a spool, including effective empty-spool and total weights. |
 | `POST /api/spools` | Create a sealed spool and its immutable creation event. |
 | `DELETE /api/spools/{id}` | Delete a spool and its event history; rejected (`409`) while it has any active event other than `Created`; otherwise also removes its undone project prints. |
-| `GET /api/spools/{id}/events` | List history with running balances; disabled events have `remainingAfterGrams: null`. Events created by a project print additionally carry `projectPrintId` and the resolved owning `projectId` (both `null` for regular events). |
+| `GET /api/spools/{id}/events` | List history with running balances; disabled events have `remainingAfterGrams: null`. Events created by a project print additionally carry `projectPrintId`, the resolved `projectId` and `plateId`, and the live project title (`projectName`) and `plateName` (all `null` for regular events). |
 | `POST /api/spools/{id}/open` | Open a sealed spool. |
 | `POST /api/spools/{id}/consume` | Record `{ grams, projectName?, projectUrl?, notes? }`. |
 | `POST /api/spools/{id}/adjust` | Set `{ newRemainingGrams, notes? }`. |
@@ -48,16 +55,25 @@ The API uses JSON and serializes enum values as strings. Successful mutations no
 | `POST /api/spools/{id}/events/{eventId}/disable` | Undo an event subject to lifecycle guards; rejected (`400`) for events linked to a project print. |
 | `POST /api/spools/{id}/events/{eventId}/enable` | Redo an event subject to lifecycle guards; rejected (`400`) for events linked to a project print. |
 | `POST /api/spools/reevaluate` | Repair cached state for all spools from their histories. |
-| `GET /api/print-projects` | List print projects with their effective date, ordered newest first (ties by title A–Z, then ID); `includeArchived=true` also returns archived projects. |
-| `GET /api/print-projects/{id}` | Read a project including its defined types with grams and its project prints (the only endpoint that populates prints). |
-| `POST /api/print-projects` | Create a project from `{ title, description?, url?, types: [{ filamentTypeId, grams }] }`; the server assigns its UUID v7 ID. |
-| `PUT /api/print-projects/{id}` | Replace a project's definition with the same body; rejected while the project is archived. |
+| `GET /api/print-projects` | List print projects with their plates and effective date, ordered newest first (ties by title A–Z, then ID); `includeArchived=true` also returns archived projects. |
+| `GET /api/print-projects/prints` | List every project print of every project and plate (archived included), newest first, each with its project context. |
+| `GET /api/print-projects/{id}` | Read a project including its plates (in order, with type lines) and the prints of all plates (the only project endpoint that populates prints). |
+| `POST /api/print-projects` | Create a project from `{ title, description?, url?, types: [{ filamentTypeId, grams }] }`; the types become the first plate "Plate 1". The server assigns the UUID v7 IDs. |
+| `PUT /api/print-projects/{id}` | Replace the project's title, description, and URL; rejected while the project is archived. |
 | `POST /api/print-projects/{id}/archive` | Archive the project, setting the archived flag and timestamp. |
 | `POST /api/print-projects/{id}/unarchive` | Unarchive the project, clearing the archived flag and timestamp. |
-| `DELETE /api/print-projects/{id}` | Delete the project, all of its prints (including undone ones), and the linked spool events; allowed only when archived and without enabled prints. |
-| `POST /api/print-projects/{id}/prints` | Confirm a print from `{ spools: [{ spoolId, grams }] }` (one entry per defined type); consumes the selected spools (one event per slot), opens any sealed one through a separate `Opened` event, and returns the created project print. |
-| `POST /api/print-projects/{id}/prints/{printId}/undo` | Disable the project print and all of its linked spool events. |
-| `POST /api/print-projects/{id}/prints/{printId}/redo` | Re-enable the project print and its spool events, subject to the spool lifecycle guards. |
+| `DELETE /api/print-projects/{id}` | Delete the project, its plates, all prints (including undone ones), and the linked spool events; allowed only when archived and without enabled prints. |
+| `GET /api/print-projects/{id}/plates/{plateId}` | Read a plate with its project summary and its own prints. |
+| `POST /api/print-projects/{id}/plates` | Add a plate from `{ name?, types: [{ filamentTypeId, grams }] }` at the end; an omitted name becomes "Plate N". Returns `201` with the plate. |
+| `PUT /api/print-projects/{id}/plates/{plateId}/name` | Rename a plate (allowed on archived plates of a non-archived project). |
+| `PUT /api/print-projects/{id}/plates/{plateId}/types` | Replace a plate's type lines with `{ types: [...] }`; rejected for an archived plate. |
+| `POST /api/print-projects/{id}/plates/{plateId}/archive` | Archive the plate. |
+| `POST /api/print-projects/{id}/plates/{plateId}/unarchive` | Unarchive the plate. |
+| `DELETE /api/print-projects/{id}/plates/{plateId}` | Delete an archived plate without enabled prints, with its type lines, undone prints, and linked spool events. |
+| `PUT /api/print-projects/{id}/plates/order` | Persist a new order from `{ plateIds: [...] }` (the visible plates); hidden archived plates keep their positions. |
+| `POST /api/print-projects/{id}/plates/{plateId}/prints` | Confirm a print from `{ spools: [{ spoolId, grams }] }` (one entry per type line of the plate); consumes the selected spools (one event per slot), opens any sealed one through a separate `Opened` event, and returns the created project print. Rejected for an archived plate or project. |
+| `POST /api/print-projects/{id}/plates/{plateId}/prints/{printId}/undo` | Disable the project print and all of its linked spool events; rejected for an archived plate or project. |
+| `POST /api/print-projects/{id}/plates/{plateId}/prints/{printId}/redo` | Re-enable the project print and its spool events, subject to the spool lifecycle guards; rejected for an archived plate or project. |
 | `GET /api/dashboard/summary` | Return type, active-spool, finished-spool, and active-remaining totals. |
 | `GET /api/dashboard/usage?days=30` | Return a zero-filled, consecutive per-day series: `consumedGrams` (enabled prints only) and `totalStockGrams` (reconstructed remaining grams on non-finished spools) for every day of the window; `days` is clamped to 1-365. |
 | `GET /api/labels?id=ABCD&id=EFGH&copies=K` | Download labels for one or more existing spool IDs; optional `copies` (whole number 1–10, default 1) prints K identical copies per spool. |

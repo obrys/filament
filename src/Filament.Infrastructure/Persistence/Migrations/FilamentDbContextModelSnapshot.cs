@@ -123,7 +123,7 @@ namespace Filament.Infrastructure.Persistence.Migrations
                     b.Property<int>("Grams")
                         .HasColumnType("int");
 
-                    b.Property<string>("ProjectId")
+                    b.Property<string>("PlateId")
                         .IsRequired()
                         .HasMaxLength(36)
                         .HasColumnType("varchar(36)");
@@ -132,10 +132,44 @@ namespace Filament.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("FilamentTypeId");
 
-                    b.HasIndex("ProjectId", "FilamentTypeId")
+                    b.HasIndex("PlateId", "FilamentTypeId")
                         .IsUnique();
 
                     b.ToTable("print_project_types", (string)null);
+                });
+
+            modelBuilder.Entity("Filament.Infrastructure.Entities.ProjectPlateEntity", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasMaxLength(36)
+                        .HasColumnType("varchar(36)");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<bool>("IsArchived")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("tinyint(1)")
+                        .HasDefaultValue(false);
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ProjectId")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("varchar(36)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProjectId", "Position");
+
+                    b.ToTable("project_plates", (string)null);
                 });
 
             modelBuilder.Entity("Filament.Infrastructure.Entities.ProjectPrintEntity", b =>
@@ -152,12 +186,19 @@ namespace Filament.Infrastructure.Persistence.Migrations
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("datetime(6)");
 
+                    b.Property<string>("PlateId")
+                        .IsRequired()
+                        .HasMaxLength(36)
+                        .HasColumnType("varchar(36)");
+
                     b.Property<string>("ProjectId")
                         .IsRequired()
                         .HasMaxLength(36)
                         .HasColumnType("varchar(36)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("PlateId");
 
                     b.HasIndex("ProjectId", "OccurredAt");
 
@@ -274,24 +315,43 @@ namespace Filament.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
-                    b.HasOne("Filament.Infrastructure.Entities.PrintProjectEntity", "Project")
+                    b.HasOne("Filament.Infrastructure.Entities.ProjectPlateEntity", "Plate")
                         .WithMany("Types")
-                        .HasForeignKey("ProjectId")
+                        .HasForeignKey("PlateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
 
                     b.Navigation("FilamentType");
+
+                    b.Navigation("Plate");
+                });
+
+            modelBuilder.Entity("Filament.Infrastructure.Entities.ProjectPlateEntity", b =>
+                {
+                    b.HasOne("Filament.Infrastructure.Entities.PrintProjectEntity", "Project")
+                        .WithMany("Plates")
+                        .HasForeignKey("ProjectId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
 
                     b.Navigation("Project");
                 });
 
             modelBuilder.Entity("Filament.Infrastructure.Entities.ProjectPrintEntity", b =>
                 {
+                    b.HasOne("Filament.Infrastructure.Entities.ProjectPlateEntity", "Plate")
+                        .WithMany("Prints")
+                        .HasForeignKey("PlateId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
                     b.HasOne("Filament.Infrastructure.Entities.PrintProjectEntity", "Project")
                         .WithMany("Prints")
                         .HasForeignKey("ProjectId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("Plate");
 
                     b.Navigation("Project");
                 });
@@ -331,6 +391,13 @@ namespace Filament.Infrastructure.Persistence.Migrations
                 });
 
             modelBuilder.Entity("Filament.Infrastructure.Entities.PrintProjectEntity", b =>
+                {
+                    b.Navigation("Plates");
+
+                    b.Navigation("Prints");
+                });
+
+            modelBuilder.Entity("Filament.Infrastructure.Entities.ProjectPlateEntity", b =>
                 {
                     b.Navigation("Prints");
 

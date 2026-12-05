@@ -81,11 +81,29 @@ public sealed class MariaDbFixture : IAsyncLifetime
         return new FilamentDbContext(options);
     }
 
+    /// <summary>
+    /// A context against another database on the same server, connected as root so the database can
+    /// be created and dropped by a test (used to exercise the schema migrations step by step).
+    /// </summary>
+    public FilamentDbContext CreateRootContext(string database)
+    {
+        var options = new DbContextOptionsBuilder<FilamentDbContext>()
+            .UseMySql(
+                $"Server=127.0.0.1;Port={HostPort};Database={database};User=root;Password=rootpw;AllowPublicKeyRetrieval=True",
+                ServerVersion)
+            .Options;
+        return new FilamentDbContext(options);
+    }
+
     /// <summary>Clears all rows so each test starts from an empty database. Respects FK order.</summary>
     public async Task ResetAsync()
     {
         using var db = CreateContext();
         await db.Database.ExecuteSqlRawAsync("DELETE FROM spool_events");
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM print_project_types");
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM project_prints");
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM project_plates");
+        await db.Database.ExecuteSqlRawAsync("DELETE FROM print_projects");
         await db.Database.ExecuteSqlRawAsync("DELETE FROM spools");
         await db.Database.ExecuteSqlRawAsync("DELETE FROM filament_types");
     }

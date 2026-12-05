@@ -23,13 +23,27 @@ public class PrintProjectRulesTests
         IsArchived = archived,
         ArchivedAt = archivedAt,
         CreatedAt = T0,
+        Plates = [Plate(id + "-A", id, "Plate 1", 0, types: types)],
+    };
+
+    private static ProjectPlate Plate(
+        string id, string projectId, string name, int position = 0, bool archived = false,
+        params (string TypeId, int Grams)[] types) => new()
+    {
+        Id = id,
+        ProjectId = projectId,
+        Name = name,
+        Position = position,
+        IsArchived = archived,
+        CreatedAt = T0,
         Types = types.Select(t => new PrintProjectType { FilamentTypeId = t.TypeId, Grams = t.Grams }).ToList(),
     };
 
-    private static ProjectPrint Print(string id, DateTimeOffset occurredAt, bool disabled = false) => new()
+    private static ProjectPrint Print(string id, DateTimeOffset occurredAt, bool disabled = false, string plateId = "P1-A") => new()
     {
         Id = id,
         ProjectId = "P1",
+        PlateId = plateId,
         OccurredAt = occurredAt,
         IsDisabled = disabled,
     };
@@ -174,84 +188,163 @@ public class PrintProjectRulesTests
 
     private static string Repeated(string value, int count) => string.Concat(Enumerable.Repeat(value, count));
 
-    // ---------------- ValidateDefinition ----------------
+    // ---------------- ValidateProject / ValidateTypes ----------------
+
+    private static PrintProjectType Line(string typeId, int grams) => new() { FilamentTypeId = typeId, Grams = grams };
 
     [Fact]
-    public void ValidateDefinition_Valid_DoesNotThrow()
+    public void ValidateProject_Valid_DoesNotThrow()
     {
-        PrintProjectRules.ValidateDefinition(
-            Repeated("x", 256), Repeated("d", 1024), Repeated("u", 1024),
-            [new PrintProjectType { FilamentTypeId = "T1", Grams = 1 }]);
+        PrintProjectRules.ValidateProject(Repeated("x", 256), Repeated("d", 1024), Repeated("u", 1024));
     }
 
     [Fact]
-    public void ValidateDefinition_MissingTitle_Throws()
+    public void ValidateProject_MissingTitle_Throws()
     {
         foreach (var title in new[] { null, "", "   " })
         {
-            var ex = Assert.Throws<InvalidOperationException>(
-                () => PrintProjectRules.ValidateDefinition(title, null, null,
-                    [new PrintProjectType { FilamentTypeId = "T1", Grams = 1 }]));
+            var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidateProject(title, null, null));
             Assert.Equal("Title is required.", ex.Message);
         }
     }
 
     [Fact]
-    public void ValidateDefinition_TitleTooLong_Throws()
+    public void ValidateProject_TitleTooLong_Throws()
     {
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => PrintProjectRules.ValidateDefinition(Repeated("x", 257), null, null,
-                [new PrintProjectType { FilamentTypeId = "T1", Grams = 1 }]));
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => PrintProjectRules.ValidateProject(Repeated("x", 257), null, null));
         Assert.Contains("256", ex.Message);
     }
 
     [Fact]
-    public void ValidateDefinition_DescriptionTooLong_Throws()
+    public void ValidateProject_DescriptionTooLong_Throws()
     {
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => PrintProjectRules.ValidateDefinition("T", Repeated("d", 1025), null,
-                [new PrintProjectType { FilamentTypeId = "T1", Grams = 1 }]));
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => PrintProjectRules.ValidateProject("T", Repeated("d", 1025), null));
         Assert.Contains("1024", ex.Message);
     }
 
     [Fact]
-    public void ValidateDefinition_UrlTooLong_Throws()
+    public void ValidateProject_UrlTooLong_Throws()
     {
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => PrintProjectRules.ValidateDefinition("T", null, Repeated("u", 1025),
-                [new PrintProjectType { FilamentTypeId = "T1", Grams = 1 }]));
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => PrintProjectRules.ValidateProject("T", null, Repeated("u", 1025)));
         Assert.Contains("1024", ex.Message);
     }
 
     [Fact]
-    public void ValidateDefinition_NoTypes_Throws()
+    public void ValidateTypes_Valid_DoesNotThrow()
     {
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => PrintProjectRules.ValidateDefinition("T", null, null, []));
-        Assert.Equal("A print project needs at least one filament type.", ex.Message);
+        PrintProjectRules.ValidateTypes([Line("T1", 1), Line("T2", 500)]);
     }
 
     [Fact]
-    public void ValidateDefinition_DuplicateType_Throws()
+    public void ValidateTypes_NoTypes_Throws()
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidateTypes([]));
+        Assert.Equal("A plate needs at least one filament type.", ex.Message);
+    }
+
+    [Fact]
+    public void ValidateTypes_DuplicateType_Throws()
     {
         var ex = Assert.Throws<InvalidOperationException>(
-            () => PrintProjectRules.ValidateDefinition("T", null, null,
-            [
-                new PrintProjectType { FilamentTypeId = "T1", Grams = 1 },
-                new PrintProjectType { FilamentTypeId = "T1", Grams = 2 },
-            ]));
+            () => PrintProjectRules.ValidateTypes([Line("T1", 1), Line("T1", 2)]));
         Assert.Contains("more than once", ex.Message);
     }
 
     [Theory]
     [InlineData(0)]
     [InlineData(-5)]
-    public void ValidateDefinition_NonPositiveGrams_Throws(int grams)
+    public void ValidateTypes_NonPositiveGrams_Throws(int grams)
     {
-        var ex = Assert.Throws<InvalidOperationException>(
-            () => PrintProjectRules.ValidateDefinition("T", null, null,
-                [new PrintProjectType { FilamentTypeId = "T1", Grams = grams }]));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidateTypes([Line("T1", grams)]));
         Assert.Contains("positive whole number", ex.Message);
+    }
+
+    [Fact]
+    public void ValidateTypes_BlankFilamentTypeId_Throws()
+    {
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidateTypes([Line(" ", 10)]));
+    }
+
+    [Fact]
+    public void ValidateTypes_TheSameTypeInDifferentPlates_IsAllowed()
+    {
+        // Uniqueness is per plate: two plates of one project may list the same filament type.
+        var p = Project(types: ("T1", 100));
+        p.Plates.Add(Plate("P1-B", "P1", "Plate 2", 1, types: ("T1", 50)));
+        foreach (var plate in p.Plates) PrintProjectRules.ValidateTypes(plate.Types);
+    }
+
+    // ---------------- Plate names ----------------
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public void ValidatePlateName_BlankOrMissing_Throws(string? name)
+    {
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidatePlateName(name, []));
+        Assert.Equal("Plate name is required.", ex.Message);
+    }
+
+    [Fact]
+    public void ValidatePlateName_Trims()
+    {
+        Assert.Equal("Base", PrintProjectRules.ValidatePlateName("  Base  ", []));
+    }
+
+    [Fact]
+    public void ValidatePlateName_LengthBoundary()
+    {
+        Assert.Equal(256, PrintProjectRules.ValidatePlateName(Repeated("n", 256), []).Length);
+        var ex = Assert.Throws<ArgumentOutOfRangeException>(() => PrintProjectRules.ValidatePlateName(Repeated("n", 257), []));
+        Assert.Contains("256", ex.Message);
+    }
+
+    [Fact]
+    public void ValidatePlateName_DuplicateIgnoringCase_Throws()
+    {
+        var plates = new[] { Plate("A", "P1", "Base") };
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidatePlateName("bASE ", plates));
+        Assert.Contains("already exists", ex.Message);
+    }
+
+    [Fact]
+    public void ValidatePlateName_DuplicateOfArchivedPlate_Throws()
+    {
+        var plates = new[] { Plate("A", "P1", "Base", archived: true) };
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidatePlateName("Base", plates));
+    }
+
+    [Fact]
+    public void ValidatePlateName_RenameToOwnNameOrOwnCasing_IsAllowed()
+    {
+        var plates = new[] { Plate("A", "P1", "Base"), Plate("B", "P1", "Lid") };
+        Assert.Equal("BASE", PrintProjectRules.ValidatePlateName("BASE", plates, exceptPlateId: "A"));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidatePlateName("lid", plates, exceptPlateId: "A"));
+    }
+
+    [Fact]
+    public void NextDefaultPlateName_NoPlates_IsPlate1()
+    {
+        Assert.Equal("Plate 1", PrintProjectRules.NextDefaultPlateName([]));
+    }
+
+    [Fact]
+    public void NextDefaultPlateName_AfterPlate1_IsPlate2()
+    {
+        Assert.Equal("Plate 2", PrintProjectRules.NextDefaultPlateName(["Plate 1"]));
+    }
+
+    [Fact]
+    public void NextDefaultPlateName_Plate1Renamed_ReusesPlate1()
+    {
+        Assert.Equal("Plate 1", PrintProjectRules.NextDefaultPlateName(["Base", "Plate 2"]));
+    }
+
+    [Fact]
+    public void NextDefaultPlateName_UsesSmallestGap_CaseInsensitive()
+    {
+        Assert.Equal("Plate 2", PrintProjectRules.NextDefaultPlateName(["Plate 1", "PLATE 3", "Lid"]));
     }
 
     // ---------------- EnsureNotArchived / EnsureDeletable ----------------
@@ -302,8 +395,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_ArchivedProject_Throws()
     {
         var p = Project(archived: true, archivedAt: T0.AddDays(1), types: ("T1", 100));
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 100)], [Context("S1")], T0.AddDays(2)));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 100)], [Context("S1")], T0.AddDays(2)));
         Assert.Contains("printed", ex.Message);
     }
 
@@ -311,8 +403,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_SelectionCountMismatch_Throws()
     {
         var p = Project(types: [("T1", 100), ("T2", 50)]);
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 100)], [Context("S1")], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 100)], [Context("S1")], T0));
         Assert.Contains("exactly one spool", ex.Message);
     }
 
@@ -320,8 +411,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_EmptySpoolId_Throws()
     {
         var p = Project(types: ("T1", 100));
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("  ", 100)], [Context("S1")], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("  ", 100)], [Context("S1")], T0));
         Assert.Contains("every filament type", ex.Message);
     }
 
@@ -329,8 +419,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_GramsBelowOne_Throws()
     {
         var p = Project(types: ("T1", 100));
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 0)], [Context("S1")], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 0)], [Context("S1")], T0));
         Assert.Contains("at least 1 g", ex.Message);
     }
 
@@ -338,8 +427,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_UnknownSpool_Throws()
     {
         var p = Project(types: ("T1", 100));
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S9", 100)], [Context("S1")], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S9", 100)], [Context("S1")], T0));
         Assert.Contains("not found", ex.Message);
     }
 
@@ -348,7 +436,7 @@ public class PrintProjectRulesTests
     {
         var p = Project(types: ("T1", 120));
         var context = Context("S1", SpoolStatus.Open);
-        var plan = PrintProjectRules.PlanPrint(p, [new PrintSelection("S1", 120)], [context], T0.AddHours(5));
+        var plan = PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 120)], [context], T0.AddHours(5));
 
         Assert.Empty(plan.OpenEvents);
         var print = Assert.Single(plan.PrintEvents);
@@ -368,7 +456,7 @@ public class PrintProjectRulesTests
     {
         var p = Project(types: ("T1", 120));
         var context = Context("S1", SpoolStatus.Sealed);
-        var plan = PrintProjectRules.PlanPrint(p, [new PrintSelection("S1", 120)], [context], T0.AddHours(5));
+        var plan = PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 120)], [context], T0.AddHours(5));
 
         var open = Assert.Single(plan.OpenEvents);
         Assert.Equal(SpoolEventKind.Opened, open.Kind);
@@ -387,8 +475,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_SealedSpoolInTwoSlots_OpensOnlyOnce()
     {
         var p = Project(types: [("T1", 100), ("T2", 50)]);
-        var plan = PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 100), new PrintSelection("S1", 50)],
+        var plan = PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 100), new PrintSelection("S1", 50)],
             [Context("S1", SpoolStatus.Sealed)], T0.AddHours(5));
 
         Assert.Single(plan.OpenEvents);
@@ -399,8 +486,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_FinishedSpool_Throws()
     {
         var p = Project(types: ("T1", 120));
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 120)], [Context("S1", SpoolStatus.Finished)], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 120)], [Context("S1", SpoolStatus.Finished)], T0));
         Assert.Contains("finished", ex.Message);
     }
 
@@ -419,8 +505,7 @@ public class PrintProjectRulesTests
         Apply(spool, events, (LifecyclePlan?)null);
         var context = new SpoolWithEvents(spool, events);
 
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p, [new PrintSelection("S1", 120)], [context], T0));
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0], [new PrintSelection("S1", 120)], [context], T0));
         Assert.Contains("only 50g remaining", ex.Message);
     }
 
@@ -429,8 +514,7 @@ public class PrintProjectRulesTests
     {
         var p = Project(types: [("T1", 100), ("T2", 50)]);
         var context = Context("S1");
-        var plan = PrintProjectRules.PlanPrint(
-            p,
+        var plan = PrintProjectRules.PlanPrint(p, p.Plates[0],
             [new PrintSelection("S1", 100), new PrintSelection("S1", 50)],
             [context], T0);
 
@@ -444,8 +528,7 @@ public class PrintProjectRulesTests
     public void PlanPrint_SameSpoolInTwoSlots_SumOverBalance_Throws()
     {
         var p = Project(types: [("T1", 100), ("T2", 50)]);
-        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
-            p,
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(p, p.Plates[0],
             [new PrintSelection("S1", 600), new PrintSelection("S1", 500)],
             [Context("S1")], T0));
         Assert.Contains("only 400g remaining", ex.Message);
@@ -459,18 +542,188 @@ public class PrintProjectRulesTests
         var s2 = Context("S2");
         var s3 = Context("S3");
 
-        var plan = PrintProjectRules.PlanPrint(
-            p,
+        var plan = PrintProjectRules.PlanPrint(p, p.Plates[0],
             [new PrintSelection("S3", 10), new PrintSelection("S1", 100), new PrintSelection("S2", 50)],
             [s3, s1, s2], T0);
 
         Assert.Equal(["S3", "S1", "S2"], plan.PrintEvents.Select(e => e.SpoolId));
     }
 
+    // ---------------- Plate guards ----------------
+
     [Fact]
-    public void ValidateDefinition_BlankFilamentTypeId_Throws()
+    public void EnsurePlateNotArchived_ArchivedPlate_ThrowsWithVerb()
     {
-        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ValidateDefinition(
-            "T", null, null, [new PrintProjectType { FilamentTypeId = " ", Grams = 10 }]));
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => PrintProjectRules.EnsurePlateNotArchived(p, p.Plates[0], "printed"));
+        Assert.Contains("archived plate", ex.Message);
+        Assert.Contains("printed", ex.Message);
+    }
+
+    [Fact]
+    public void EnsurePlateNotArchived_ArchivedProject_Throws()
+    {
+        var p = Project(archived: true, archivedAt: T0, types: ("T1", 100));
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => PrintProjectRules.EnsurePlateNotArchived(p, p.Plates[0], "undone"));
+        Assert.Contains("archived project", ex.Message);
+    }
+
+    [Fact]
+    public void EnsurePlateNotArchived_ActivePlateOfActiveProject_DoesNotThrow()
+    {
+        var p = Project(types: ("T1", 100));
+        PrintProjectRules.EnsurePlateNotArchived(p, p.Plates[0], "edited");
+    }
+
+    [Fact]
+    public void EnsurePlateRenamable_ArchivedPlateOfActiveProject_IsAllowed()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        PrintProjectRules.EnsurePlateRenamable(p);
+    }
+
+    [Fact]
+    public void EnsurePlateRenamable_ArchivedProject_Throws()
+    {
+        var p = Project(archived: true, archivedAt: T0, types: ("T1", 100));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.EnsurePlateRenamable(p));
+    }
+
+    [Fact]
+    public void EnsurePlateDeletable_ActivePlate_Throws()
+    {
+        var p = Project(types: ("T1", 100));
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => PrintProjectRules.EnsurePlateDeletable(p, p.Plates[0], []));
+        Assert.Equal("Only an archived plate can be deleted.", ex.Message);
+    }
+
+    [Fact]
+    public void EnsurePlateDeletable_ArchivedWithEnabledPrint_Throws()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        var ex = Assert.Throws<InvalidOperationException>(
+            () => PrintProjectRules.EnsurePlateDeletable(p, p.Plates[0], [Print("PR1", T0)]));
+        Assert.Contains("Undo every print", ex.Message);
+    }
+
+    [Fact]
+    public void EnsurePlateDeletable_EnabledPrintOfAnotherPlate_DoesNotBlock()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        PrintProjectRules.EnsurePlateDeletable(p, p.Plates[0], [Print("PR1", T0, plateId: "P1-OTHER")]);
+    }
+
+    [Fact]
+    public void EnsurePlateDeletable_ArchivedWithOnlyUndonePrints_DoesNotThrow()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        PrintProjectRules.EnsurePlateDeletable(p, p.Plates[0], [Print("PR1", T0, disabled: true)]);
+    }
+
+    [Fact]
+    public void EnsurePlateDeletable_ArchivedProject_Throws()
+    {
+        var p = Project(archived: true, archivedAt: T0, types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.EnsurePlateDeletable(p, p.Plates[0], []));
+    }
+
+    [Fact]
+    public void EnsureDeletable_EnabledPrintOnAnyPlate_Throws()
+    {
+        var p = Project(archived: true, archivedAt: T0.AddDays(1), types: ("T1", 100));
+        p.Plates.Add(Plate("P1-B", "P1", "Plate 2", 1, types: ("T1", 50)));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.EnsureDeletable(
+            p, [Print("PR1", T0, disabled: true), Print("PR2", T0, plateId: "P1-B")]));
+    }
+
+    // ---------------- ReorderPlates ----------------
+
+    private static List<ProjectPlate> Plates(params (string Id, int Position, bool Archived)[] plates) =>
+        plates.Select(x => Plate(x.Id, "P1", x.Id, x.Position, x.Archived, ("T1", 10))).ToList();
+
+    [Fact]
+    public void ReorderPlates_FullReorder_ReturnsRequestedOrder()
+    {
+        var stored = Plates(("A", 0, false), ("B", 1, false), ("C", 2, false));
+        Assert.Equal(["C", "A", "B"], PrintProjectRules.ReorderPlates(stored, ["C", "A", "B"]));
+    }
+
+    [Fact]
+    public void ReorderPlates_HiddenArchivedPlatesKeepTheirPositions()
+    {
+        // Stored: A, H1(archived), B, H2(archived), C. The visible A, B, C are reordered to C, A, B.
+        var stored = Plates(("A", 0, false), ("H1", 1, true), ("B", 2, false), ("H2", 3, true), ("C", 4, false));
+        var result = PrintProjectRules.ReorderPlates(stored, ["C", "A", "B"]);
+        Assert.Equal(["C", "H1", "A", "H2", "B"], result);
+        // The hidden plates keep their positions and relative order.
+        Assert.Equal(1, result.ToList().IndexOf("H1"));
+        Assert.Equal(3, result.ToList().IndexOf("H2"));
+    }
+
+    [Fact]
+    public void ReorderPlates_UsesStoredPositionNotListOrder()
+    {
+        var stored = Plates(("B", 1, false), ("A", 0, false));
+        Assert.Equal(["B", "A"], PrintProjectRules.ReorderPlates(stored, ["B", "A"]));
+    }
+
+    [Fact]
+    public void ReorderPlates_UnknownDuplicateOrEmpty_Throws()
+    {
+        var stored = Plates(("A", 0, false), ("B", 1, false));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ReorderPlates(stored, ["A", "X"]));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ReorderPlates(stored, ["A", "A"]));
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.ReorderPlates(stored, []));
+    }
+
+    // ---------------- Across plates ----------------
+
+    [Fact]
+    public void EffectiveDate_NewestEnabledPrintOnAnyPlateWins_AndUndoFallsBack()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates.Add(Plate("P1-B", "P1", "Plate 2", 1, types: ("T1", 50)));
+        p.Prints.Add(Print("PR1", T0.AddDays(1)));
+        var newest = Print("PR2", T0.AddDays(3), plateId: "P1-B");
+        p.Prints.Add(newest);
+        Assert.Equal(T0.AddDays(3), PrintProjectRules.EffectiveDate(p));
+        newest.IsDisabled = true;
+        Assert.Equal(T0.AddDays(1), PrintProjectRules.EffectiveDate(p));
+    }
+
+    [Fact]
+    public void PlanPrint_ArchivedPlate_Throws()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates[0].IsArchived = true;
+        var ex = Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
+            p, p.Plates[0], [new PrintSelection("S1", 100)], [Context("S1")], T0));
+        Assert.Contains("archived plate", ex.Message);
+    }
+
+    [Fact]
+    public void PlanPrint_PlatesOfOneProject_PlanAgainstTheirOwnTypes()
+    {
+        var p = Project(types: ("T1", 100));
+        p.Plates.Add(Plate("P1-B", "P1", "Plate 2", 1, types: [("T1", 10), ("T2", 20)]));
+        // The second plate has two slots: a single-slot selection is rejected, two are accepted.
+        Assert.Throws<InvalidOperationException>(() => PrintProjectRules.PlanPrint(
+            p, p.Plates[1], [new PrintSelection("S1", 10)], [Context("S1")], T0));
+        var plan = PrintProjectRules.PlanPrint(
+            p, p.Plates[1], [new PrintSelection("S1", 10), new PrintSelection("S2", 20)],
+            [Context("S1"), Context("S2")], T0);
+        Assert.Equal(2, plan.PrintEvents.Count);
+        // The first plate still plans with one slot.
+        Assert.Single(PrintProjectRules.PlanPrint(
+            p, p.Plates[0], [new PrintSelection("S1", 100)], [Context("S1")], T0).PrintEvents);
     }
 }

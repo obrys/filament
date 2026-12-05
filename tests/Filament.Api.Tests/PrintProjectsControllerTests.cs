@@ -139,7 +139,6 @@ public sealed class FakePrintProjectStore : IPrintProjectRepository
         existing.Title = project.Title;
         existing.Description = project.Description;
         existing.Url = project.Url;
-        existing.Types = project.Types;
         return Task.FromResult(existing);
     }
 
@@ -170,18 +169,82 @@ public sealed class FakePrintProjectStore : IPrintProjectRepository
         return Task.FromResult(true);
     }
 
-    public Task<ProjectPrint> PrintAsync(string projectId, IReadOnlyList<PrintSelection> selection, CancellationToken ct = default)
+    public Task<ProjectPlate> AddPlateAsync(string projectId, ProjectPlate plate, CancellationToken ct = default)
     {
         var project = Project(projectId)
             ?? throw new InvalidOperationException($"PrintProject '{projectId}' not found.");
-        PrintProjectRules.ValidateSelection(project, selection);
+        plate.Position = project.Plates.Count == 0 ? 0 : project.Plates.Max(p => p.Position) + 1;
+        project.Plates.Add(plate);
+        return Task.FromResult(plate);
+    }
+
+    private ProjectPlate FindPlate(string projectId, string plateId) =>
+        (Project(projectId) ?? throw new InvalidOperationException($"PrintProject '{projectId}' not found."))
+        .Plates.FirstOrDefault(p => p.Id == plateId)
+        ?? throw new InvalidOperationException($"Plate '{plateId}' not found.");
+
+    public Task<ProjectPlate> RenamePlateAsync(string projectId, string plateId, string name, CancellationToken ct = default)
+    {
+        var plate = FindPlate(projectId, plateId);
+        plate.Name = name;
+        return Task.FromResult(plate);
+    }
+
+    public Task<ProjectPlate> UpdatePlateTypesAsync(string projectId, string plateId, IReadOnlyList<PrintProjectType> types, CancellationToken ct = default)
+    {
+        var plate = FindPlate(projectId, plateId);
+        plate.Types = types.ToList();
+        return Task.FromResult(plate);
+    }
+
+    public Task<ProjectPlate> SetPlateArchivedAsync(string projectId, string plateId, bool archived, CancellationToken ct = default)
+    {
+        var plate = FindPlate(projectId, plateId);
+        plate.IsArchived = archived;
+        return Task.FromResult(plate);
+    }
+
+    public Task<bool> DeletePlateAsync(string projectId, string plateId, CancellationToken ct = default)
+    {
+        var project = Project(projectId);
+        var plate = project?.Plates.FirstOrDefault(p => p.Id == plateId);
+        if (project is null || plate is null) return Task.FromResult(false);
+
+        var printIds = project.Prints.Where(p => p.PlateId == plateId).Select(p => p.Id).ToHashSet();
+        foreach (var spoolId in _events.Keys.ToList())
+        {
+            if (!_events[spoolId].Any(e => e.ProjectPrintId is not null && printIds.Contains(e.ProjectPrintId))) continue;
+            _events[spoolId] = _events[spoolId].Where(e => e.ProjectPrintId is null || !printIds.Contains(e.ProjectPrintId)).ToList();
+            Rerun(spoolId);
+        }
+        project.Prints.RemoveAll(p => p.PlateId == plateId);
+        project.Plates.Remove(plate);
+        return Task.FromResult(true);
+    }
+
+    public Task SetPlateOrderAsync(string projectId, IReadOnlyList<string> orderedPlateIds, CancellationToken ct = default)
+    {
+        var project = Project(projectId)
+            ?? throw new InvalidOperationException($"PrintProject '{projectId}' not found.");
+        for (var i = 0; i < orderedPlateIds.Count; i++)
+            project.Plates.First(p => p.Id == orderedPlateIds[i]).Position = i;
+        return Task.CompletedTask;
+    }
+
+    public Task<ProjectPrint> PrintAsync(string projectId, string plateId, IReadOnlyList<PrintSelection> selection, CancellationToken ct = default)
+    {
+        var project = Project(projectId)
+            ?? throw new InvalidOperationException($"PrintProject '{projectId}' not found.");
+        var plate = FindPlate(projectId, plateId);
+        PrintProjectRules.EnsurePlateNotArchived(project, plate, "printed");
+        PrintProjectRules.ValidateSelection(plate, selection);
         var contexts = selection.Select(s => s.SpoolId).Distinct()
             .Select(id => new SpoolWithEvents(Spool(id), _events[id]))
             .ToList();
         var occurredAt = DateTimeOffset.UtcNow;
-        var plan = PrintProjectRules.PlanPrint(project, selection, contexts, occurredAt);
+        var plan = PrintProjectRules.PlanPrint(project, plate, selection, contexts, occurredAt);
 
-        var print = new ProjectPrint { Id = IdentifierGenerator.NewProjectPrintId(), ProjectId = projectId, OccurredAt = occurredAt };
+        var print = new ProjectPrint { Id = IdentifierGenerator.NewProjectPrintId(), ProjectId = projectId, PlateId = plateId, OccurredAt = occurredAt };
         // Open events are independent spool events; Print events are linked to the project print.
         foreach (var template in plan.OpenEvents.Concat(plan.PrintEvents))
         {
@@ -206,12 +269,13 @@ public sealed class FakePrintProjectStore : IPrintProjectRepository
         return Task.FromResult(print);
     }
 
-    public Task<ProjectPrint> SetPrintEnabledAsync(string projectId, string printId, bool enabled, CancellationToken ct = default)
+    public Task<ProjectPrint> SetPrintEnabledAsync(string projectId, string plateId, string printId, bool enabled, CancellationToken ct = default)
     {
         var project = Project(projectId)
             ?? throw new InvalidOperationException($"PrintProject '{projectId}' not found.");
-        PrintProjectRules.EnsureNotArchived(project, enabled ? "redone" : "undone");
-        var print = project.Prints.FirstOrDefault(p => p.Id == printId)
+        var plate = FindPlate(projectId, plateId);
+        PrintProjectRules.EnsurePlateNotArchived(project, plate, enabled ? "redone" : "undone");
+        var print = project.Prints.FirstOrDefault(p => p.Id == printId && p.PlateId == plateId)
             ?? throw new InvalidOperationException($"ProjectPrint '{printId}' not found.");
 
         // Plan every event's toggle against the current state before mutating anything, so a
@@ -228,11 +292,20 @@ public sealed class FakePrintProjectStore : IPrintProjectRepository
         return Task.FromResult(print);
     }
 
-    public Task<string?> GetProjectIdByPrintIdAsync(string printId, CancellationToken ct = default) =>
-        Task.FromResult<string?>(
-            _projects.Values
-                .SelectMany(p => p.Prints)
-                .FirstOrDefault(pr => pr.Id == printId)?.ProjectId);
+    public Task<IReadOnlyList<ProjectPrint>> ListPrintsAsync(CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyList<ProjectPrint>>(_projects.Values.SelectMany(p => p.Prints).ToList());
+
+    public Task<IReadOnlyDictionary<string, PrintLink>> GetPrintLinksAsync(IReadOnlyCollection<string> printIds, CancellationToken ct = default)
+    {
+        var links = new Dictionary<string, PrintLink>();
+        foreach (var project in _projects.Values)
+            foreach (var print in project.Prints.Where(p => printIds.Contains(p.Id)))
+            {
+                var plate = project.Plates.FirstOrDefault(pl => pl.Id == print.PlateId);
+                if (plate is not null) links[print.Id] = new PrintLink(project.Id, project.Title, plate.Id, plate.Name);
+            }
+        return Task.FromResult<IReadOnlyDictionary<string, PrintLink>>(links);
+    }
 }
 
 public class PrintProjectsControllerTests
@@ -265,10 +338,17 @@ public class PrintProjectsControllerTests
             Title = "Benchy",
             Url = "https://example.com/benchy",
             CreatedAt = T0,
-            Types =
+            Plates =
             [
-                new PrintProjectType { FilamentTypeId = "T1", Grams = 100 },
-                new PrintProjectType { FilamentTypeId = "T2", Grams = 50 },
+                new ProjectPlate
+                {
+                    Id = "P1-A", ProjectId = "P1", Name = "Plate 1", Position = 0, CreatedAt = T0,
+                    Types =
+                    [
+                        new PrintProjectType { FilamentTypeId = "T1", Grams = 100 },
+                        new PrintProjectType { FilamentTypeId = "T2", Grams = 50 },
+                    ],
+                },
             ],
         });
         var notifier = new RecordingChangeNotifier();
@@ -299,7 +379,7 @@ public class PrintProjectsControllerTests
     private static async Task<ProjectPrintDto> PrintAsync(
         PrintProjectsController c, string id, params (string Spool, int Grams)[] slots)
     {
-        var dto = await c.Print(id, new CreateProjectPrintDto(
+        var dto = await c.Print(id, id + "-A", new CreateProjectPrintDto(
             slots.Select(s => new PrintSelectionDto(s.Spool, s.Grams)).ToList()), CancellationToken.None);
         return dto.Value!;
     }
@@ -319,13 +399,15 @@ public class PrintProjectsControllerTests
         var body = (PrintProjectDto)created.Value!;
         Assert.False(string.IsNullOrEmpty(body.Id));
         Assert.Equal("Boltzmann", body.Title);
-        Assert.Single(body.Types);
+        var plate = Assert.Single(body.Plates);
+        Assert.Equal("Plate 1", plate.Name);
+        Assert.Single(plate.Types);
         Assert.False(body.IsArchived);
         Assert.Null(body.Prints);
 
         var stored = store.Project(body.Id);
         Assert.NotNull(stored);
-        Assert.Equal(250, stored!.Types[0].Grams);
+        Assert.Equal(250, Assert.Single(stored!.Plates).Types[0].Grams);
 
         Assert.Contains(("print-project", body.Id), notifier.Notifications);
     }
@@ -393,19 +475,23 @@ public class PrintProjectsControllerTests
     }
 
     [Fact]
-    public async Task Update_Valid_ReplacesDefinitionAndKeepsIdentity()
+    public async Task Update_ChangesProjectFieldsOnly_AndKeepsPlates()
     {
         var (controller, store, notifier) = Create();
 
-        var dto = (await controller.Update("P1", new CreatePrintProjectDto(
-            "Benchy v2", null, null, [new PrintProjectTypeLineDto("T2", 75)]), CancellationToken.None)).Value!;
+        var dto = (await controller.Update("P1", new UpdatePrintProjectDto("Benchy v2", "d", "https://x"), CancellationToken.None)).Value!;
 
         Assert.Equal("Benchy v2", dto.Title);
-        Assert.Single(dto.Types);
+        var plate = Assert.Single(dto.Plates);
+        Assert.Equal(2, plate.Types.Count);
         var stored = store.Project("P1")!;
+        Assert.Equal("d", stored.Description);
         Assert.Equal(T0, stored.CreatedAt);
         Assert.False(stored.IsArchived);
+        Assert.Equal(2, stored.Plates[0].Types.Count);
         Assert.Contains(("print-project", "P1"), notifier.Notifications);
+        // The title is part of the live spool-history label.
+        Assert.Contains(("spool", null), notifier.Notifications);
     }
 
     [Fact]
@@ -413,10 +499,18 @@ public class PrintProjectsControllerTests
     {
         var (controller, store, _) = Create();
         await controller.Archive("P1", CancellationToken.None);
-        var result = await controller.Update("P1", new CreatePrintProjectDto(
-            "X", null, null, [new PrintProjectTypeLineDto("T1", 100)]), CancellationToken.None);
+        var result = await controller.Update("P1", new UpdatePrintProjectDto("X", null, null), CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("edited", Error(bad));
+        Assert.Equal("Benchy", store.Project("P1")!.Title);
+    }
+
+    [Fact]
+    public async Task Update_BlankTitle_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        var result = await controller.Update("P1", new UpdatePrintProjectDto("  ", null, null), CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Equal("Benchy", store.Project("P1")!.Title);
     }
 
@@ -487,7 +581,7 @@ public class PrintProjectsControllerTests
     {
         var (controller, store, notifier) = Create();
         var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
-        await controller.Undo("P1", print.Id, CancellationToken.None);
+        await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
         await controller.Archive("P1", CancellationToken.None);
 
         var result = await controller.Delete("P1", CancellationToken.None);
@@ -544,7 +638,7 @@ public class PrintProjectsControllerTests
     {
         var (controller, store, _) = Create();
         await controller.Archive("P1", CancellationToken.None);
-        var result = await controller.Print("P1", new CreateProjectPrintDto(
+        var result = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
         [new PrintSelectionDto("S1", 100), new PrintSelectionDto("S2", 50)]), CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("printed", Error(bad));
@@ -555,7 +649,7 @@ public class PrintProjectsControllerTests
     public async Task Print_OverBalance_BadRequestAndChangesNothing()
     {
         var (controller, store, _) = Create();
-        var result = await controller.Print("P1", new CreateProjectPrintDto(
+        var result = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
         [new PrintSelectionDto("S1", 1500), new PrintSelectionDto("S2", 50)]), CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("only 1000g remaining", Error(bad));
@@ -567,7 +661,7 @@ public class PrintProjectsControllerTests
     public async Task Print_UnknownProject_NotFound()
     {
         var (controller, _, _) = Create();
-        var result = await controller.Print("nope", new CreateProjectPrintDto(
+        var result = await controller.Print("nope", "P1-A", new CreateProjectPrintDto(
         [new PrintSelectionDto("S1", 100)]), CancellationToken.None);
         Assert.IsType<NotFoundResult>(Unwrap(result));
     }
@@ -580,7 +674,7 @@ public class PrintProjectsControllerTests
         var (controller, store, _) = Create();
         var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
 
-        var dto = (await controller.Undo("P1", print.Id, CancellationToken.None)).Value!;
+        var dto = (await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None)).Value!;
         Assert.True(dto.IsDisabled);
         Assert.Equal(1000, store.Spool("S1").RemainingGrams);
         var s2 = store.Spool("S2");
@@ -595,9 +689,9 @@ public class PrintProjectsControllerTests
     {
         var (controller, store, _) = Create();
         var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
-        await controller.Undo("P1", print.Id, CancellationToken.None);
+        await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
 
-        var dto = (await controller.Redo("P1", print.Id, CancellationToken.None)).Value!;
+        var dto = (await controller.Redo("P1", "P1-A", print.Id, CancellationToken.None)).Value!;
         Assert.False(dto.IsDisabled);
         Assert.Equal(900, store.Spool("S1").RemainingGrams);
         var s2 = store.Spool("S2");
@@ -618,17 +712,24 @@ public class PrintProjectsControllerTests
             Id = "P2",
             Title = "Sealed only",
             CreatedAt = T0,
-            Types = [new PrintProjectType { FilamentTypeId = "T2", Grams = 50 }],
+            Plates =
+            [
+                new ProjectPlate
+                {
+                    Id = "P2-A", ProjectId = "P2", Name = "Plate 1", CreatedAt = T0,
+                    Types = [new PrintProjectType { FilamentTypeId = "T2", Grams = 50 }],
+                },
+            ],
         });
         var print = await PrintAsync(controller, "P2", ("S2", 50));
         Assert.Equal(SpoolStatus.Open, store.Spool("S2").Status);
-        await controller.Undo("P2", print.Id, CancellationToken.None);
+        await controller.Undo("P2", "P2-A", print.Id, CancellationToken.None);
 
         store.Events("S2").Single(e => e.Kind == SpoolEventKind.Opened).IsDisabled = true;
         store.Reevaluate("S2");
         Assert.Equal(SpoolStatus.Sealed, store.Spool("S2").Status);
 
-        var result = await controller.Redo("P2", print.Id, CancellationToken.None);
+        var result = await controller.Redo("P2", "P2-A", print.Id, CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("Open the spool", Error(bad));
 
@@ -655,7 +756,7 @@ public class PrintProjectsControllerTests
     public async Task Print_SameSpoolInTwoSlots_SummedOverBalance_BadRequestAndChangesNothing()
     {
         var (controller, store, _) = Create();
-        var result = await controller.Print("P1", new CreateProjectPrintDto(
+        var result = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
             [new PrintSelectionDto("S1", 600), new PrintSelectionDto("S1", 500)]), CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("remaining", Error(bad));
@@ -668,14 +769,14 @@ public class PrintProjectsControllerTests
     {
         var (controller, store, _) = Create();
 
-        var noSpools = await controller.Print("P1", new CreateProjectPrintDto(null!), CancellationToken.None);
+        var noSpools = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(null!), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(Unwrap(noSpools));
 
-        var nullSlot = await controller.Print("P1", new CreateProjectPrintDto(
+        var nullSlot = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
             [new PrintSelectionDto("S1", 100), null!]), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(Unwrap(nullSlot));
 
-        var nullSpoolId = await controller.Print("P1", new CreateProjectPrintDto(
+        var nullSpoolId = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
             [new PrintSelectionDto(null!, 100), new PrintSelectionDto("S2", 50)]), CancellationToken.None);
         Assert.IsType<BadRequestObjectResult>(Unwrap(nullSpoolId));
 
@@ -703,20 +804,12 @@ public class PrintProjectsControllerTests
     }
 
     [Fact]
-    public async Task Update_NullTypeLine_BadRequest()
-    {
-        var (controller, _, _) = Create();
-        var result = await controller.Update("P1", new CreatePrintProjectDto("Benchy", null, null, [null!]), CancellationToken.None);
-        Assert.IsType<BadRequestObjectResult>(Unwrap(result));
-    }
-
-    [Fact]
     public async Task Undo_Archived_BadRequest()
     {
         var (controller, store, _) = Create();
         var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
         await controller.Archive("P1", CancellationToken.None);
-        var result = await controller.Undo("P1", print.Id, CancellationToken.None);
+        var result = await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
         var bad = Assert.IsType<BadRequestObjectResult>(Unwrap(result));
         Assert.Contains("undone", Error(bad));
         Assert.False(store.Project("P1")!.Prints[0].IsDisabled);
@@ -726,8 +819,483 @@ public class PrintProjectsControllerTests
     public async Task Undo_UnknownPrint_NotFound()
     {
         var (controller, _, _) = Create();
-        var result = await controller.Undo("P1", "nope", CancellationToken.None);
+        var result = await controller.Undo("P1", "P1-A", "nope", CancellationToken.None);
         Assert.IsType<NotFoundResult>(Unwrap(result));
+    }
+
+    // ---------------- Plates ----------------
+
+    private static string Err<T>(ActionResult<T> result) =>
+        Error(Assert.IsType<BadRequestObjectResult>(result.Result));
+
+    private static readonly PrintProjectTypeLineDto[] OneLine = [new("T1", 40)];
+
+    /// <summary>Adds an archived-ready second plate "Plate 2" (T1 40 g) to P1 through the controller.</summary>
+    private static async Task<PrintProjectPlateDto> AddPlate2(PrintProjectsController c, string? name = null)
+    {
+        var added = await c.AddPlate("P1", new AddPlateDto(name, OneLine), CancellationToken.None);
+        var created = Assert.IsType<CreatedAtActionResult>(added.Result);
+        return Assert.IsType<PrintProjectPlateDto>(created.Value);
+    }
+
+    [Fact]
+    public async Task AddPlate_NoName_DefaultsToSmallestUnusedPlateN_AppendsAndNotifies()
+    {
+        var (controller, store, notifier) = Create();
+
+        var plate = await AddPlate2(controller);
+        Assert.Equal("Plate 2", plate.Name);
+        Assert.Equal(1, plate.Position);
+        Assert.Contains(("print-project", "P1"), notifier.Notifications);
+
+        // Renaming "Plate 1" frees the number: the next default is "Plate 1" again.
+        await controller.RenamePlate("P1", "P1-A", new RenamePlateDto("Base"), CancellationToken.None);
+        var third = await AddPlate2(controller);
+        Assert.Equal("Plate 1", third.Name);
+        Assert.Equal(["Base", "Plate 2", "Plate 1"], store.Project("P1")!.Plates.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task AddPlate_ExplicitName_IsTrimmedAndStored()
+    {
+        var (controller, store, _) = Create();
+        var plate = await AddPlate2(controller, "  Lid  ");
+        Assert.Equal("Lid", plate.Name);
+        Assert.Equal(2, store.Project("P1")!.Plates.Count);
+    }
+
+    [Fact]
+    public async Task AddPlate_DuplicateNameCaseInsensitive_BadRequest_PlatesUnchanged()
+    {
+        var (controller, store, _) = Create();
+        var result = await controller.AddPlate("P1", new AddPlateDto("PLATE 1", OneLine), CancellationToken.None);
+        Assert.Contains("already exists", Err(result));
+        Assert.Single(store.Project("P1")!.Plates);
+    }
+
+    [Fact]
+    public async Task AddPlate_DuplicateOfArchivedPlate_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        await AddPlate2(controller, "Lid");
+        await controller.ArchivePlate("P1", store.Project("P1")!.Plates[1].Id, CancellationToken.None);
+        var result = await controller.AddPlate("P1", new AddPlateDto("lid", OneLine), CancellationToken.None);
+        Assert.Contains("already exists", Err(result));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task AddPlate_BlankExplicitName_BadRequest(string name)
+    {
+        var (controller, store, _) = Create();
+        var result = await controller.AddPlate("P1", new AddPlateDto(name, OneLine), CancellationToken.None);
+        Assert.Equal("Plate name is required.", Err(result));
+        Assert.Single(store.Project("P1")!.Plates);
+    }
+
+    [Fact]
+    public async Task AddPlate_NameTooLong_BadRequest()
+    {
+        var (controller, _, _) = Create();
+        var result = await controller.AddPlate("P1", new AddPlateDto(new string('n', 257), OneLine), CancellationToken.None);
+        Assert.Contains("256", Err(result));
+    }
+
+    [Fact]
+    public async Task AddPlate_NoTypesOrNullLine_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        Assert.IsType<BadRequestObjectResult>((await controller.AddPlate("P1", new AddPlateDto(null, []), CancellationToken.None)).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.AddPlate("P1", new AddPlateDto(null, null!), CancellationToken.None)).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.AddPlate("P1", new AddPlateDto(null, [null!]), CancellationToken.None)).Result);
+        Assert.Single(store.Project("P1")!.Plates);
+    }
+
+    [Fact]
+    public async Task AddPlate_UnknownTypeIsNotFound_ArchivedProjectAndUnknownProject()
+    {
+        var (controller, store, _) = Create();
+        var unknownType = await controller.AddPlate("P1", new AddPlateDto(null, [new("T9", 5)]), CancellationToken.None);
+        Assert.IsType<NotFoundObjectResult>(unknownType.Result);
+
+        var unknownProject = await controller.AddPlate("nope", new AddPlateDto(null, OneLine), CancellationToken.None);
+        Assert.IsType<NotFoundResult>(unknownProject.Result);
+
+        await controller.Archive("P1", CancellationToken.None);
+        var archived = await controller.AddPlate("P1", new AddPlateDto(null, OneLine), CancellationToken.None);
+        Assert.Contains("archived project", Err(archived));
+        Assert.Single(store.Project("P1")!.Plates);
+    }
+
+    [Fact]
+    public async Task RenamePlate_Duplicate_BadRequest_AndOwnNameAllowed()
+    {
+        var (controller, store, _) = Create();
+        await AddPlate2(controller, "Lid");
+        var dup = await controller.RenamePlate("P1", "P1-A", new RenamePlateDto("lid"), CancellationToken.None);
+        Assert.Contains("already exists", Err(dup));
+        Assert.Equal("Plate 1", store.Project("P1")!.Plates[0].Name);
+
+        var sameCase = await controller.RenamePlate("P1", "P1-A", new RenamePlateDto("PLATE 1"), CancellationToken.None);
+        Assert.Equal("PLATE 1", sameCase.Value!.Name);
+    }
+
+    [Fact]
+    public async Task RenamePlate_NotifiesProjectAndSpool_AndWorksOnArchivedPlate()
+    {
+        var (controller, store, notifier) = Create();
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        notifier.Notifications.Clear();
+
+        var renamed = await controller.RenamePlate("P1", "P1-A", new RenamePlateDto(" Base "), CancellationToken.None);
+        Assert.Equal("Base", renamed.Value!.Name);
+        Assert.True(renamed.Value.IsArchived);
+        Assert.Contains(("print-project", "P1"), notifier.Notifications);
+        Assert.Contains(("spool", null), notifier.Notifications);
+    }
+
+    [Fact]
+    public async Task RenamePlate_ArchivedProject_BadRequest_UnknownPlate_NotFound()
+    {
+        var (controller, store, _) = Create();
+        Assert.IsType<NotFoundResult>((await controller.RenamePlate("P1", "nope", new RenamePlateDto("x"), CancellationToken.None)).Result);
+        await controller.Archive("P1", CancellationToken.None);
+        var result = await controller.RenamePlate("P1", "P1-A", new RenamePlateDto("x"), CancellationToken.None);
+        Assert.Contains("archived project", Err(result));
+        Assert.Equal("Plate 1", store.Project("P1")!.Plates[0].Name);
+    }
+
+    [Fact]
+    public async Task UpdatePlateTypes_Valid_ReplacesLines_AndKeepsExistingPrints()
+    {
+        var (controller, store, _) = Create();
+        var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+
+        var updated = await controller.UpdatePlateTypes("P1", "P1-A",
+            new UpdatePlateTypesDto([new("T1", 30)]), CancellationToken.None);
+
+        var line = Assert.Single(updated.Value!.Types);
+        Assert.Equal(30, line.Grams);
+        // Past prints keep their recorded spools and grams.
+        var stored = Assert.Single(store.Project("P1")!.Prints);
+        Assert.Equal(print.Id, stored.Id);
+        Assert.Equal([100, 50], stored.Events.Select(e => -e.DeltaGrams).OrderByDescending(g => g));
+        Assert.Equal(900, store.Spool("S1").RemainingGrams);
+    }
+
+    [Fact]
+    public async Task UpdatePlateTypes_Invalid_BadRequest_NothingChanged()
+    {
+        var (controller, store, _) = Create();
+        foreach (var lines in new PrintProjectTypeLineDto[][]
+                 {
+                     [],
+                     [new("T1", 0)],
+                     [new("T1", -3)],
+                     [new("T1", 5), new("T1", 6)],
+                 })
+        {
+            var result = await controller.UpdatePlateTypes("P1", "P1-A", new UpdatePlateTypesDto(lines), CancellationToken.None);
+            Assert.IsType<BadRequestObjectResult>(result.Result);
+        }
+        Assert.Equal(2, store.Project("P1")!.Plates[0].Types.Count);
+    }
+
+    [Fact]
+    public async Task UpdatePlateTypes_ArchivedPlateOrProject_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        var plate = await controller.UpdatePlateTypes("P1", "P1-A", new UpdatePlateTypesDto(OneLine), CancellationToken.None);
+        Assert.Contains("archived plate", Err(plate));
+
+        await controller.UnarchivePlate("P1", "P1-A", CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+        var project = await controller.UpdatePlateTypes("P1", "P1-A", new UpdatePlateTypesDto(OneLine), CancellationToken.None);
+        Assert.Contains("archived project", Err(project));
+        Assert.Equal(2, store.Project("P1")!.Plates[0].Types.Count);
+    }
+
+    [Fact]
+    public async Task ArchiveAndUnarchivePlate_RoundTrip_AndIdempotencyGuards()
+    {
+        var (controller, store, _) = Create();
+        Assert.True((await controller.ArchivePlate("P1", "P1-A", CancellationToken.None)).Value!.IsArchived);
+        Assert.Equal("Plate is already archived.", Err(await controller.ArchivePlate("P1", "P1-A", CancellationToken.None)));
+        Assert.False((await controller.UnarchivePlate("P1", "P1-A", CancellationToken.None)).Value!.IsArchived);
+        Assert.Equal("Plate is not archived.", Err(await controller.UnarchivePlate("P1", "P1-A", CancellationToken.None)));
+        Assert.False(store.Project("P1")!.Plates[0].IsArchived);
+    }
+
+    [Fact]
+    public async Task ArchiveAndUnarchivePlate_ArchivedProject_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+        Assert.Contains("archived project", Err(await controller.UnarchivePlate("P1", "P1-A", CancellationToken.None)));
+        Assert.True(store.Project("P1")!.Plates[0].IsArchived);
+    }
+
+    [Fact]
+    public async Task DeletePlate_ActivePlate_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        var result = await controller.DeletePlate("P1", "P1-A", CancellationToken.None);
+        Assert.Equal("Only an archived plate can be deleted.", Error(Assert.IsType<BadRequestObjectResult>(result)));
+        Assert.Single(store.Project("P1")!.Plates);
+    }
+
+    [Fact]
+    public async Task DeletePlate_ArchivedWithEnabledPrint_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        var result = await controller.DeletePlate("P1", "P1-A", CancellationToken.None);
+        Assert.Contains("Undo every print", Error(Assert.IsType<BadRequestObjectResult>(result)));
+        Assert.Single(store.Project("P1")!.Plates);
+        Assert.Equal(900, store.Spool("S1").RemainingGrams);
+    }
+
+    [Fact]
+    public async Task DeletePlate_ArchivedWithOnlyUndonePrints_RemovesPlatePrintsAndEvents_Notifies()
+    {
+        var (controller, store, notifier) = Create();
+        await AddPlate2(controller);
+        var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        notifier.Notifications.Clear();
+
+        Assert.IsType<NoContentResult>(await controller.DeletePlate("P1", "P1-A", CancellationToken.None));
+
+        var project = store.Project("P1")!;
+        Assert.DoesNotContain(project.Plates, p => p.Id == "P1-A");
+        Assert.Single(project.Plates);
+        Assert.Empty(project.Prints);
+        Assert.DoesNotContain(store.Events("S1"), e => e.ProjectPrintId == print.Id);
+        Assert.Equal(1000, store.Spool("S1").RemainingGrams);
+        Assert.Contains(("print-project", "P1"), notifier.Notifications);
+        Assert.Contains(("spool", null), notifier.Notifications);
+    }
+
+    [Fact]
+    public async Task DeletePlate_LastArchivedPlate_LeavesAProjectWithNoPlates()
+    {
+        var (controller, store, _) = Create();
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        Assert.IsType<NoContentResult>(await controller.DeletePlate("P1", "P1-A", CancellationToken.None));
+        var dto = (await controller.Get("P1", CancellationToken.None)).Value!;
+        Assert.Empty(dto.Plates);
+    }
+
+    [Fact]
+    public async Task DeletePlate_ArchivedProject_BadRequest_UnknownPlate_NotFound()
+    {
+        var (controller, _, _) = Create();
+        Assert.IsType<NotFoundResult>(await controller.DeletePlate("P1", "nope", CancellationToken.None));
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(await controller.DeletePlate("P1", "P1-A", CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task ReorderPlates_PersistsPositions_AndNotifies()
+    {
+        var (controller, store, notifier) = Create();
+        await AddPlate2(controller, "Lid");
+        await AddPlate2(controller, "Foot");
+        var ids = store.Project("P1")!.Plates.Select(p => p.Id).ToList();
+
+        var result = await controller.ReorderPlates("P1",
+            new ReorderPlatesDto([ids[2], ids[0], ids[1]]), CancellationToken.None);
+        Assert.IsType<NoContentResult>(result);
+
+        var dto = (await controller.Get("P1", CancellationToken.None)).Value!;
+        Assert.Equal(["Foot", "Plate 1", "Lid"], dto.Plates.Select(p => p.Name));
+        Assert.Contains(("print-project", "P1"), notifier.Notifications);
+    }
+
+    [Fact]
+    public async Task ReorderPlates_VisibleSubset_HiddenArchivedKeepPositions()
+    {
+        var (controller, store, _) = Create();
+        await AddPlate2(controller, "Lid");     // position 1, will be archived
+        await AddPlate2(controller, "Foot");    // position 2
+        var ids = store.Project("P1")!.Plates.Select(p => p.Id).ToList();
+        await controller.ArchivePlate("P1", ids[1], CancellationToken.None);
+
+        // Visible: Plate 1, Foot  ->  Foot, Plate 1; the archived "Lid" stays in the middle.
+        await controller.ReorderPlates("P1", new ReorderPlatesDto([ids[2], ids[0]]), CancellationToken.None);
+
+        var dto = (await controller.Get("P1", CancellationToken.None)).Value!;
+        Assert.Equal(["Foot", "Lid", "Plate 1"], dto.Plates.Select(p => p.Name));
+    }
+
+    [Fact]
+    public async Task ReorderPlates_UnknownDuplicateOrNull_BadRequest_ArchivedProject_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        Assert.IsType<BadRequestObjectResult>(await controller.ReorderPlates("P1", new ReorderPlatesDto(["nope"]), CancellationToken.None));
+        Assert.IsType<BadRequestObjectResult>(await controller.ReorderPlates("P1", new ReorderPlatesDto(["P1-A", "P1-A"]), CancellationToken.None));
+        Assert.IsType<BadRequestObjectResult>(await controller.ReorderPlates("P1", new ReorderPlatesDto(null!), CancellationToken.None));
+        Assert.IsType<NotFoundResult>(await controller.ReorderPlates("nope", new ReorderPlatesDto(["P1-A"]), CancellationToken.None));
+        await controller.Archive("P1", CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(await controller.ReorderPlates("P1", new ReorderPlatesDto(["P1-A"]), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Print_ArchivedPlate_BadRequest_NothingConsumed()
+    {
+        var (controller, store, _) = Create();
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        var result = await controller.Print("P1", "P1-A", new CreateProjectPrintDto(
+            [new PrintSelectionDto("S1", 100), new PrintSelectionDto("S2", 50)]), CancellationToken.None);
+        Assert.Contains("archived plate", Error(Assert.IsType<BadRequestObjectResult>(Unwrap(result))));
+        Assert.Empty(store.Project("P1")!.Prints);
+        Assert.Equal(1000, store.Spool("S1").RemainingGrams);
+    }
+
+    [Fact]
+    public async Task Print_PlateOfAnotherProject_NotFound_AndPrintIsLinkedToItsPlate()
+    {
+        var (controller, store, _) = Create();
+        var wrong = await controller.Print("P1", "nope", new CreateProjectPrintDto([new PrintSelectionDto("S1", 100)]), CancellationToken.None);
+        Assert.IsType<NotFoundResult>(Unwrap(wrong));
+
+        var plate2 = await AddPlate2(controller);
+        var print = (await controller.Print("P1", plate2.Id, new CreateProjectPrintDto([new PrintSelectionDto("S1", 40)]), CancellationToken.None)).Value!;
+        Assert.Equal(plate2.Id, print.PlateId);
+        Assert.Equal("Plate 2", print.PlateName);
+        Assert.Equal(plate2.Id, Assert.Single(store.Project("P1")!.Prints).PlateId);
+    }
+
+    [Fact]
+    public async Task Print_SlotCountComesFromThePlate()
+    {
+        var (controller, _, _) = Create();
+        var plate2 = await AddPlate2(controller);  // one type line
+        var twoSlots = await controller.Print("P1", plate2.Id, new CreateProjectPrintDto(
+            [new PrintSelectionDto("S1", 40), new PrintSelectionDto("S2", 10)]), CancellationToken.None);
+        Assert.Contains("exactly one spool", Error(Assert.IsType<BadRequestObjectResult>(Unwrap(twoSlots))));
+    }
+
+    [Fact]
+    public async Task UndoRedo_ArchivedPlate_BadRequest_StateUnchanged()
+    {
+        var (controller, store, _) = Create();
+        var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+
+        var undo = await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
+        Assert.Contains("archived plate", Error(Assert.IsType<BadRequestObjectResult>(Unwrap(undo))));
+        Assert.False(store.Project("P1")!.Prints[0].IsDisabled);
+
+        // Undone while active, then archived: redo is rejected too.
+        await controller.UnarchivePlate("P1", "P1-A", CancellationToken.None);
+        await controller.Undo("P1", "P1-A", print.Id, CancellationToken.None);
+        await controller.ArchivePlate("P1", "P1-A", CancellationToken.None);
+        var redo = await controller.Redo("P1", "P1-A", print.Id, CancellationToken.None);
+        Assert.Contains("archived plate", Error(Assert.IsType<BadRequestObjectResult>(Unwrap(redo))));
+        Assert.True(store.Project("P1")!.Prints[0].IsDisabled);
+        Assert.Equal(1000, store.Spool("S1").RemainingGrams);
+    }
+
+    [Fact]
+    public async Task Undo_PrintOfAnotherPlate_NotFound()
+    {
+        var (controller, _, _) = Create();
+        var plate2 = await AddPlate2(controller);
+        var print = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        var result = await controller.Undo("P1", plate2.Id, print.Id, CancellationToken.None);
+        Assert.IsType<NotFoundResult>(Unwrap(result));
+    }
+
+    [Fact]
+    public async Task GetPlate_ReturnsOnlyThePlatesOwnPrints_Project_Summary()
+    {
+        var (controller, _, _) = Create();
+        var plate2 = await AddPlate2(controller);
+        var onFirst = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        var onSecond = (await controller.Print("P1", plate2.Id, new CreateProjectPrintDto([new PrintSelectionDto("S1", 40)]), CancellationToken.None)).Value!;
+
+        var detail = (await controller.GetPlate("P1", plate2.Id, CancellationToken.None)).Value!;
+        Assert.Equal("Benchy", detail.ProjectTitle);
+        Assert.False(detail.ProjectIsArchived);
+        Assert.Equal("Plate 2", detail.Plate.Name);
+        Assert.True(detail.Plate.HasEnabledPrints);
+        Assert.Equal(onSecond.Id, Assert.Single(detail.Prints).Id);
+
+        var project = (await controller.Get("P1", CancellationToken.None)).Value!;
+        Assert.Equal(2, project.Prints!.Count);
+        Assert.Contains(project.Prints, p => p.Id == onFirst.Id && p.PlateName == "Plate 1");
+
+        Assert.IsType<NotFoundResult>((await controller.GetPlate("P1", "nope", CancellationToken.None)).Result);
+    }
+
+    [Fact]
+    public async Task ListPrints_AllPlatesIncludingArchivedProjects_NewestFirst()
+    {
+        var (controller, store, _) = Create();
+        var plate2 = await AddPlate2(controller);
+        var first = await PrintAsync(controller, "P1", ("S1", 100), ("S2", 50));
+        await Task.Delay(5);
+        var second = (await controller.Print("P1", plate2.Id, new CreateProjectPrintDto([new PrintSelectionDto("S1", 40)]), CancellationToken.None)).Value!;
+        await controller.Undo("P1", plate2.Id, second.Id, CancellationToken.None);
+        await controller.ArchivePlate("P1", plate2.Id, CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+
+        var list = await controller.ListPrints(CancellationToken.None);
+
+        Assert.Equal([second.Id, first.Id], list.Items.Select(i => i.Print.Id));
+        Assert.All(list.Items, i =>
+        {
+            Assert.Equal("Benchy", i.ProjectTitle);
+            Assert.True(i.ProjectIsArchived);
+        });
+        Assert.Equal("Plate 2", list.Items[0].Print.PlateName);
+        Assert.True(list.Items[0].Print.PlateIsArchived);
+        Assert.True(list.Items[0].Print.IsDisabled);
+    }
+
+    [Fact]
+    public async Task Delete_Project_WithSeveralPlates_RemovesAll()
+    {
+        var (controller, store, _) = Create();
+        var plate2 = await AddPlate2(controller);
+        var print = (await controller.Print("P1", plate2.Id, new CreateProjectPrintDto([new PrintSelectionDto("S1", 40)]), CancellationToken.None)).Value!;
+        await controller.Undo("P1", plate2.Id, print.Id, CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+        Assert.IsType<NoContentResult>(await controller.Delete("P1", CancellationToken.None));
+        Assert.Null(store.Project("P1"));
+        Assert.Equal(1000, store.Spool("S1").RemainingGrams);
+    }
+
+    [Fact]
+    public async Task Delete_Project_EnabledPrintOnASecondPlate_BadRequest()
+    {
+        var (controller, store, _) = Create();
+        var plate2 = await AddPlate2(controller);
+        await controller.Print("P1", plate2.Id, new CreateProjectPrintDto([new PrintSelectionDto("S1", 40)]), CancellationToken.None);
+        await controller.Archive("P1", CancellationToken.None);
+        Assert.IsType<BadRequestObjectResult>(await controller.Delete("P1", CancellationToken.None));
+        Assert.NotNull(store.Project("P1"));
+    }
+
+    [Fact]
+    public async Task Create_ProjectGetsExactlyOnePlateNamedPlate1_WithPosition0()
+    {
+        var (controller, store, _) = Create();
+        var created = Assert.IsType<CreatedAtActionResult>(Unwrap(await controller.Create(
+            new CreatePrintProjectDto("New", null, null, [new("T1", 5), new("T2", 6)]), CancellationToken.None)));
+        var body = (PrintProjectDto)created.Value!;
+        var plate = Assert.Single(body.Plates);
+        Assert.Equal("Plate 1", plate.Name);
+        Assert.Equal(0, plate.Position);
+        Assert.Equal(2, plate.Types.Count);
+        Assert.Equal(body.Id, plate.ProjectId);
     }
 }
 
@@ -762,13 +1330,21 @@ public class SpoolEventsProjectLinkTests
             Id = "P1",
             Title = "Benchy",
             CreatedAt = T0,
-            Types = [new PrintProjectType { FilamentTypeId = "T1", Grams = 50 }],
+            Plates =
+            [
+                new ProjectPlate
+                {
+                    Id = "P1-A", ProjectId = "P1", Name = "Plate 1", CreatedAt = T0,
+                    Types = [new PrintProjectType { FilamentTypeId = "T1", Grams = 50 }],
+                },
+            ],
             Prints =
             [
                 new ProjectPrint
                 {
                     Id = "PR1",
                     ProjectId = "P1",
+                    PlateId = "P1-A",
                     OccurredAt = T0,
                     Events = [projectEvent],
                 },
@@ -805,6 +1381,27 @@ public class SpoolEventsProjectLinkTests
         var projectEvent = Assert.Single(events, e => e.Id == 2);
         Assert.Equal("PR1", projectEvent.ProjectPrintId);
         Assert.Equal("P1", projectEvent.ProjectId);
+        Assert.Equal("P1-A", projectEvent.PlateId);
+        Assert.Equal("Plate 1", projectEvent.PlateName);
         Assert.Equal("Benchy", projectEvent.ProjectName);
+        Assert.Null(manual.PlateId);
+        Assert.Null(manual.PlateName);
+    }
+
+    [Fact]
+    public async Task Events_ResolveLiveProjectAndPlateNames()
+    {
+        var (controller, store) = Create();
+        // Rename both after the event was written: the stored name is "Benchy", the live one wins.
+        store.Project("P1")!.Title = "Benchy v2";
+        store.Project("P1")!.Plates[0].Name = "Hull";
+
+        var result = await controller.Events("S1", CancellationToken.None);
+        var events = (IReadOnlyList<SpoolEventDto>)Assert.IsType<OkObjectResult>(result.Result).Value!;
+        var projectEvent = Assert.Single(events, e => e.Id == 2);
+        Assert.Equal("Benchy v2", projectEvent.ProjectName);
+        Assert.Equal("Hull", projectEvent.PlateName);
+        Assert.Equal("P1-A", projectEvent.PlateId);
+        Assert.Equal("P1", projectEvent.ProjectId);
     }
 }

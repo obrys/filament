@@ -8,6 +8,7 @@ import { SpoolDetail } from './pages/SpoolDetail'
 import { SpoolMaintenance } from './pages/SpoolMaintenance'
 import { PrintProjects } from './pages/PrintProjects'
 import { PrintProjectDetail } from './pages/PrintProjectDetail'
+import { PlateDetail } from './pages/PlateDetail'
 import { PrintProjectPrint } from './pages/PrintProjectPrint'
 import { useChangeStream } from './realtime/useChangeStream'
 import { VersionGate } from './realtime/VersionGate'
@@ -46,7 +47,8 @@ function App() {
           <Route path="/spools/:id" element={<SpoolDetail />} />
           <Route path="/print-projects" element={<PrintProjects />} />
           <Route path="/print-projects/:id" element={<PrintProjectDetail />} />
-          <Route path="/print-projects/:id/print" element={<PrintProjectPrint />} />
+          <Route path="/print-projects/:id/plates/:plateId" element={<PlateDetail />} />
+          <Route path="/print-projects/:id/plates/:plateId/print" element={<PrintProjectPrint />} />
         </Routes>
       </main>
       <VersionBadge />

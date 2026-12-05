@@ -40,6 +40,8 @@ export type SpoolEvent = {
   projectPrintId?: string | null
   /** The id of the print project that created this event (null when unresolvable). */
   projectId?: string | null
+  plateId?: string | null
+  plateName?: string | null
   projectName?: string | null
   projectUrl?: string | null
   notes?: string | null
@@ -69,6 +71,9 @@ export type ProjectPrintEvent = {
 
 export type ProjectPrint = {
   id: string
+  plateId: string
+  plateName: string
+  plateIsArchived: boolean
   occurredAt: string
   isDisabled: boolean
   events: ProjectPrintEvent[]
@@ -85,18 +90,54 @@ export type PrintProject = {
   /** Archived date when archived, else the last enabled print, else the creation date. */
   effectiveAt: string
   hasEnabledPrints: boolean
-  types: PrintProjectType[]
-  /** Populated on the detail endpoint only. */
+  /** Ordered by position; archived plates included. */
+  plates: PrintProjectPlate[]
+  /** Populated on the detail endpoint only: the prints of all plates, newest first. */
   prints?: ProjectPrint[] | null
+}
+
+export type PrintProjectPlate = {
+  id: string
+  projectId: string
+  name: string
+  position: number
+  isArchived: boolean
+  hasEnabledPrints: boolean
+  types: PrintProjectType[]
 }
 
 export type PrintProjectList = { items: PrintProject[] }
 
-export type PrintProjectBody = {
+export type TypeLine = { filamentTypeId: string; grams: number }
+
+/** Create body: the type lines become the first plate "Plate 1". */
+export type PrintProjectCreateBody = {
   title: string
   description?: string | null
   url?: string | null
-  types: { filamentTypeId: string; grams: number }[]
+  types: TypeLine[]
+}
+
+/** Update body: the project-level fields only. */
+export type PrintProjectUpdateBody = {
+  title: string
+  description?: string | null
+  url?: string | null
+}
+
+export type PlateDetail = {
+  projectId: string
+  projectTitle: string
+  projectIsArchived: boolean
+  plate: PrintProjectPlate
+  prints: ProjectPrint[]
+}
+
+export type ProjectPrintListItem = {
+  print: ProjectPrint
+  projectId: string
+  projectTitle: string
+  projectIsArchived: boolean
 }
 
 export type SpoolReevalDiff = {
@@ -220,19 +261,47 @@ export const api = {
     list: (includeArchived = false) =>
       http<PrintProjectList>(`/api/print-projects?includeArchived=${includeArchived}`),
     get: (id: string) => http<PrintProject>(`/api/print-projects/${id}`),
-    create: (body: PrintProjectBody) =>
+    create: (body: PrintProjectCreateBody) =>
       http<PrintProject>('/api/print-projects', { method: 'POST', body: JSON.stringify(body) }),
-    update: (id: string, body: PrintProjectBody) =>
+    update: (id: string, body: PrintProjectUpdateBody) =>
       http<PrintProject>(`/api/print-projects/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
     archive: (id: string) => http<PrintProject>(`/api/print-projects/${id}/archive`, { method: 'POST' }),
     unarchive: (id: string) => http<PrintProject>(`/api/print-projects/${id}/unarchive`, { method: 'POST' }),
     delete: (id: string) => http<void>(`/api/print-projects/${id}`, { method: 'DELETE' }),
-    print: (id: string, spools: { spoolId: string; grams: number }[]) =>
-      http<ProjectPrint>(`/api/print-projects/${id}/prints`, { method: 'POST', body: JSON.stringify({ spools }) }),
-    undoPrint: (id: string, printId: string) =>
-      http<ProjectPrint>(`/api/print-projects/${id}/prints/${printId}/undo`, { method: 'POST' }),
-    redoPrint: (id: string, printId: string) =>
-      http<ProjectPrint>(`/api/print-projects/${id}/prints/${printId}/redo`, { method: 'POST' }),
+    /** Every print of every project and plate, newest first (the "Prints" tab). */
+    listPrints: () => http<{ items: ProjectPrintListItem[] }>('/api/print-projects/prints'),
+    plates: {
+      get: (id: string, plateId: string) =>
+        http<PlateDetail>(`/api/print-projects/${id}/plates/${plateId}`),
+      /** A null/omitted name means "use the default Plate N". */
+      add: (id: string, body: { name?: string | null; types: TypeLine[] }) =>
+        http<PrintProjectPlate>(`/api/print-projects/${id}/plates`, { method: 'POST', body: JSON.stringify(body) }),
+      rename: (id: string, plateId: string, name: string) =>
+        http<PrintProjectPlate>(`/api/print-projects/${id}/plates/${plateId}/name`, {
+          method: 'PUT', body: JSON.stringify({ name }),
+        }),
+      updateTypes: (id: string, plateId: string, types: TypeLine[]) =>
+        http<PrintProjectPlate>(`/api/print-projects/${id}/plates/${plateId}/types`, {
+          method: 'PUT', body: JSON.stringify({ types }),
+        }),
+      archive: (id: string, plateId: string) =>
+        http<PrintProjectPlate>(`/api/print-projects/${id}/plates/${plateId}/archive`, { method: 'POST' }),
+      unarchive: (id: string, plateId: string) =>
+        http<PrintProjectPlate>(`/api/print-projects/${id}/plates/${plateId}/unarchive`, { method: 'POST' }),
+      delete: (id: string, plateId: string) =>
+        http<void>(`/api/print-projects/${id}/plates/${plateId}`, { method: 'DELETE' }),
+      /** The new order of the visible plates (hidden archived plates keep their positions). */
+      reorder: (id: string, plateIds: string[]) =>
+        http<void>(`/api/print-projects/${id}/plates/order`, { method: 'PUT', body: JSON.stringify({ plateIds }) }),
+    },
+    print: (id: string, plateId: string, spools: { spoolId: string; grams: number }[]) =>
+      http<ProjectPrint>(`/api/print-projects/${id}/plates/${plateId}/prints`, {
+        method: 'POST', body: JSON.stringify({ spools }),
+      }),
+    undoPrint: (id: string, plateId: string, printId: string) =>
+      http<ProjectPrint>(`/api/print-projects/${id}/plates/${plateId}/prints/${printId}/undo`, { method: 'POST' }),
+    redoPrint: (id: string, plateId: string, printId: string) =>
+      http<ProjectPrint>(`/api/print-projects/${id}/plates/${plateId}/prints/${printId}/redo`, { method: 'POST' }),
   },
   dashboard: {
     summary: () => http<DashboardSummary>('/api/dashboard/summary'),

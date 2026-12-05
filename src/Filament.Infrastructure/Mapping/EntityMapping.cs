@@ -124,7 +124,7 @@ internal static class EntityMapping
         IsArchived = e.IsArchived,
         ArchivedAt = e.ArchivedAt,
         CreatedAt = e.CreatedAt,
-        Types = e.Types.Select(t => t.ToDomain()).ToList(),
+        Plates = e.Plates.OrderBy(p => p.Position).ThenBy(p => p.Id, StringComparer.Ordinal).Select(p => p.ToDomain()).ToList(),
         Prints = e.Prints.Select(p => p.ToDomain()).ToList(),
     };
 
@@ -137,8 +137,30 @@ internal static class EntityMapping
         IsArchived = d.IsArchived,
         ArchivedAt = d.ArchivedAt,
         CreatedAt = d.CreatedAt,
-        Types = d.Types.Select(t => t.ToEntity(d.Id)).ToList(),
+        Plates = d.Plates.Select(p => p.ToEntity()).ToList(),
         Prints = d.Prints.Select(p => p.ToEntity(d.Id)).ToList(),
+    };
+
+    public static ProjectPlate ToDomain(this ProjectPlateEntity e) => new()
+    {
+        Id = e.Id,
+        ProjectId = e.ProjectId,
+        Name = e.Name,
+        Position = e.Position,
+        IsArchived = e.IsArchived,
+        CreatedAt = e.CreatedAt,
+        Types = e.Types.OrderBy(t => t.Id).Select(t => t.ToDomain()).ToList(),
+    };
+
+    public static ProjectPlateEntity ToEntity(this ProjectPlate d) => new()
+    {
+        Id = d.Id,
+        ProjectId = d.ProjectId,
+        Name = d.Name,
+        Position = d.Position,
+        IsArchived = d.IsArchived,
+        CreatedAt = d.CreatedAt,
+        Types = d.Types.Select(t => t.ToEntity()).ToList(),
     };
 
     public static PrintProjectType ToDomain(this PrintProjectTypeEntity e) => new()
@@ -147,9 +169,8 @@ internal static class EntityMapping
         Grams = e.Grams,
     };
 
-    public static PrintProjectTypeEntity ToEntity(this PrintProjectType t, string projectId) => new()
+    public static PrintProjectTypeEntity ToEntity(this PrintProjectType t) => new()
     {
-        ProjectId = projectId,
         FilamentTypeId = t.FilamentTypeId,
         Grams = t.Grams,
     };
@@ -158,6 +179,7 @@ internal static class EntityMapping
     {
         Id = e.Id,
         ProjectId = e.ProjectId,
+        PlateId = e.PlateId,
         OccurredAt = e.OccurredAt,
         IsDisabled = e.IsDisabled,
         Events = e.Events.Select(ev => ev.ToDomain()).ToList(),
@@ -167,6 +189,7 @@ internal static class EntityMapping
     {
         Id = p.Id,
         ProjectId = projectId,
+        PlateId = p.PlateId,
         OccurredAt = p.OccurredAt,
         IsDisabled = p.IsDisabled,
         Events = p.Events.Select(ev => ev.ToEntity()).ToList(),

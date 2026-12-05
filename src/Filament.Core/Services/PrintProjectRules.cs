@@ -14,6 +14,7 @@ public static class PrintProjectRules
     public const int MaxTitleLength = 256;
     public const int MaxDescriptionLength = 1024;
     public const int MaxUrlLength = 1024;
+    public const int MaxPlateNameLength = 256;
 
     /// <summary>
     /// The date a project sorts by: its archived date when archived, else the newest enabled
@@ -42,14 +43,12 @@ public static class PrintProjectRules
     }
 
     /// <summary>
-    /// Validates a project definition (create or update). Throws
+    /// Validates the project-level fields (create or update). Throws
     /// <see cref="InvalidOperationException"/>/<see cref="ArgumentOutOfRangeException"/> with a
     /// user-presentable message on the first violation.
     /// </summary>
-    public static void ValidateDefinition(
-        string? title, string? description, string? url, IReadOnlyList<PrintProjectType> types)
+    public static void ValidateProject(string? title, string? description, string? url)
     {
-        ArgumentNullException.ThrowIfNull(types);
         if (string.IsNullOrWhiteSpace(title))
             throw new InvalidOperationException("Title is required.");
         if (title.Length > MaxTitleLength)
@@ -58,8 +57,17 @@ public static class PrintProjectRules
             throw new ArgumentOutOfRangeException(nameof(description), $"Description must be at most {MaxDescriptionLength} characters.");
         if (url is not null && url.Length > MaxUrlLength)
             throw new ArgumentOutOfRangeException(nameof(url), $"URL must be at most {MaxUrlLength} characters.");
+    }
+
+    /// <summary>
+    /// Validates a plate definition: at least one type line, each type at most once, grams a
+    /// positive whole number. The same type may be used by different plates.
+    /// </summary>
+    public static void ValidateTypes(IReadOnlyList<PrintProjectType> types)
+    {
+        ArgumentNullException.ThrowIfNull(types);
         if (types.Count == 0)
-            throw new InvalidOperationException("A print project needs at least one filament type.");
+            throw new InvalidOperationException("A plate needs at least one filament type.");
         var seen = new HashSet<string>(StringComparer.Ordinal);
         foreach (var line in types)
         {
@@ -72,6 +80,36 @@ public static class PrintProjectRules
         }
     }
 
+    /// <summary>
+    /// Validates a plate name and returns it trimmed: required, at most
+    /// <see cref="MaxPlateNameLength"/> characters, unique within the project case-insensitively
+    /// (archived plates included). <paramref name="exceptPlateId"/> excludes the plate being renamed.
+    /// </summary>
+    public static string ValidatePlateName(string? name, IEnumerable<ProjectPlate> plates, string? exceptPlateId = null)
+    {
+        ArgumentNullException.ThrowIfNull(plates);
+        var trimmed = name?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            throw new InvalidOperationException("Plate name is required.");
+        if (trimmed.Length > MaxPlateNameLength)
+            throw new ArgumentOutOfRangeException(nameof(name), $"Plate name must be at most {MaxPlateNameLength} characters.");
+        if (plates.Any(p => p.Id != exceptPlateId && string.Equals(p.Name, trimmed, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException($"A plate named '{trimmed}' already exists in this project.");
+        return trimmed;
+    }
+
+    /// <summary>"Plate N" with the smallest positive N that is not already used (case-insensitive).</summary>
+    public static string NextDefaultPlateName(IEnumerable<string> existingNames)
+    {
+        ArgumentNullException.ThrowIfNull(existingNames);
+        var used = new HashSet<string>(existingNames.Select(n => n.Trim()), StringComparer.OrdinalIgnoreCase);
+        for (var n = 1; ; n++)
+        {
+            var candidate = $"Plate {n}";
+            if (!used.Contains(candidate)) return candidate;
+        }
+    }
+
     /// <summary>Archived projects are read-only except for unarchiving. <paramref name="action"/> is a verb phrase like "printed".</summary>
     public static void EnsureNotArchived(PrintProject project, string action)
     {
@@ -80,7 +118,24 @@ public static class PrintProjectRules
             throw new InvalidOperationException($"An archived project cannot be {action} — unarchive it first.");
     }
 
-    /// <summary>A project is deletable only when archived and without any enabled print.</summary>
+    /// <summary>
+    /// Plate-level read-only guard: both an archived project and an archived plate reject the
+    /// action (print, edit types, undo, redo).
+    /// </summary>
+    public static void EnsurePlateNotArchived(PrintProject project, ProjectPlate plate, string action)
+    {
+        ArgumentNullException.ThrowIfNull(plate);
+        EnsureNotArchived(project, action);
+        if (plate.IsArchived)
+            throw new InvalidOperationException($"An archived plate cannot be {action} — unarchive it first.");
+    }
+
+    /// <summary>Plates may be renamed at any time, except while the project itself is archived.</summary>
+    public static void EnsurePlateRenamable(PrintProject project) => EnsureNotArchived(project, "changed");
+
+    /// <summary>
+    /// A project is deletable only when archived and without any enabled print on any plate.
+    /// </summary>
     public static void EnsureDeletable(PrintProject project, IReadOnlyList<ProjectPrint> prints)
     {
         ArgumentNullException.ThrowIfNull(project);
@@ -92,14 +147,57 @@ public static class PrintProjectRules
     }
 
     /// <summary>
-    /// Validates the shape of a print selection (independent of spool state): one slot per defined
-    /// type, a spool in every slot, at least 1 g per slot.
+    /// A plate is deletable only when its project is not archived, the plate is archived and none
+    /// of its prints is enabled.
     /// </summary>
-    public static void ValidateSelection(PrintProject project, IReadOnlyList<PrintSelection> selection)
+    public static void EnsurePlateDeletable(PrintProject project, ProjectPlate plate, IReadOnlyList<ProjectPrint> prints)
     {
-        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(plate);
+        ArgumentNullException.ThrowIfNull(prints);
+        EnsureNotArchived(project, "changed");
+        if (!plate.IsArchived)
+            throw new InvalidOperationException("Only an archived plate can be deleted.");
+        if (prints.Any(p => p.PlateId == plate.Id && !p.IsDisabled))
+            throw new InvalidOperationException("Undo every print of the plate before deleting it.");
+    }
+
+    /// <summary>
+    /// Computes the full plate order after a reorder of the visible plates. The positions held by
+    /// the requested plates are "slots"; the requested order is written into those slots in
+    /// sequence, so plates absent from the request (hidden archived plates) keep their exact
+    /// positions and their relative order. Returns the complete ordered plate-id list.
+    /// </summary>
+    public static IReadOnlyList<string> ReorderPlates(
+        IReadOnlyList<ProjectPlate> stored, IReadOnlyList<string> requestedIds)
+    {
+        ArgumentNullException.ThrowIfNull(stored);
+        ArgumentNullException.ThrowIfNull(requestedIds);
+        if (requestedIds.Count == 0)
+            throw new InvalidOperationException("The new plate order is empty.");
+        var ordered = stored.OrderBy(p => p.Position).ThenBy(p => p.Id, StringComparer.Ordinal).Select(p => p.Id).ToList();
+        var known = ordered.ToHashSet(StringComparer.Ordinal);
+        var requested = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var id in requestedIds)
+        {
+            if (!known.Contains(id)) throw new InvalidOperationException($"Unknown plate '{id}'.");
+            if (!requested.Add(id)) throw new InvalidOperationException($"Plate '{id}' appears more than once.");
+        }
+        var result = new List<string>(ordered);
+        var next = 0;
+        for (var i = 0; i < result.Count; i++)
+            if (requested.Contains(result[i])) result[i] = requestedIds[next++];
+        return result;
+    }
+
+    /// <summary>
+    /// Validates the shape of a print selection (independent of spool state): one slot per type of
+    /// the plate, a spool in every slot, at least 1 g per slot.
+    /// </summary>
+    public static void ValidateSelection(ProjectPlate plate, IReadOnlyList<PrintSelection> selection)
+    {
+        ArgumentNullException.ThrowIfNull(plate);
         ArgumentNullException.ThrowIfNull(selection);
-        if (selection.Count != project.Types.Count)
+        if (selection.Count != plate.Types.Count)
             throw new InvalidOperationException(
                 "Every defined filament type needs exactly one spool in the print selection.");
         if (selection.Any(s => string.IsNullOrWhiteSpace(s.SpoolId)))
@@ -112,12 +210,13 @@ public static class PrintProjectRules
     /// Plans a project print: one <c>Print</c> event per slot (a spool used by several slots gets
     /// one event per slot), plus an explicit, independent <c>Opened</c> event for every spool that
     /// is still sealed (so the opening is an ordinary spool event that survives undo/redo of the
-    /// print and can be undone on its own). Every pre-defined type must be backed by a slot (no
+    /// print and can be undone on its own). Every type of the plate must be backed by a slot (no
     /// skipping); the grams summed per spool must fit its remaining balance; finished spools are
     /// rejected. All validation happens before any plan is returned, so a violation changes nothing.
     /// </summary>
     public static ProjectPrintPlan PlanPrint(
         PrintProject project,
+        ProjectPlate plate,
         IReadOnlyList<PrintSelection> selection,
         IReadOnlyList<SpoolWithEvents> spools,
         DateTimeOffset occurredAt)
@@ -126,8 +225,9 @@ public static class PrintProjectRules
         ArgumentNullException.ThrowIfNull(selection);
         ArgumentNullException.ThrowIfNull(spools);
 
-        EnsureNotArchived(project, "printed");
-        ValidateSelection(project, selection);
+        ArgumentNullException.ThrowIfNull(plate);
+        EnsurePlateNotArchived(project, plate, "printed");
+        ValidateSelection(plate, selection);
 
         var spoolById = spools.ToDictionary(s => s.Spool.Id, StringComparer.Ordinal);
         var openEvents = new List<SpoolEvent>();
