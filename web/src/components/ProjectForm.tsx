@@ -1,34 +1,25 @@
 import { useMemo, useState } from 'react'
-import { api, type FilamentType, type PrintProject, type PrintProjectBody } from '../api/client'
-import { IconClose, IconPlus } from './icons'
-
-type Line = { filamentTypeId: string; grams: number | '' }
+import { api, type FilamentType, type PrintProject } from '../api/client'
+import { TypeLinesEditor, newLine, toTypeLines, validateLines, type Line } from './TypeLinesEditor'
 
 const MAX_TITLE = 256
 const MAX_DESCRIPTION = 1024
 const MAX_URL = 1024
 
-/** Mirrors the server's PrintProjectRules.ValidateDefinition (visible inline error + disabled submit). */
-function validate(title: string, description: string, url: string, lines: Line[]): string | null {
+/** Mirrors the server's PrintProjectRules.ValidateProject. */
+function validateProject(title: string, description: string, url: string): string | null {
   if (!title.trim()) return 'Title is required.'
   if (title.length > MAX_TITLE) return `Title must be at most ${MAX_TITLE} characters.`
   if (description.length > MAX_DESCRIPTION) return `Description must be at most ${MAX_DESCRIPTION} characters.`
   if (url.length > MAX_URL) return `URL must be at most ${MAX_URL} characters.`
-  if (lines.length === 0) return 'Add at least one filament type.'
-  const seen = new Set<string>()
-  for (const line of lines) {
-    if (!line.filamentTypeId) return 'Pick a filament type for every line.'
-    if (seen.has(line.filamentTypeId)) return `Filament type ${line.filamentTypeId} is defined more than once.`
-    seen.add(line.filamentTypeId)
-    const grams = Number(line.grams)
-    if (!Number.isInteger(grams) || grams < 1) return `Grams for ${line.filamentTypeId} must be a positive whole number.`
-  }
   return null
 }
 
 /**
- * Shared create/edit form for print projects. Without `project` it creates; with `project` it
- * prefills and updates. Server-side validation re-checks everything; API errors surface via alert.
+ * Shared create/edit form for print projects. Without `project` it creates: it also collects the
+ * type lines of the first plate ("Plate 1"). With `project` it edits title, URL and description
+ * only (plates are managed on the project detail page). Server-side validation re-checks
+ * everything; API errors surface via alert.
  */
 export function ProjectForm({ types, project, onSaved }: {
   types: FilamentType[]
@@ -38,29 +29,24 @@ export function ProjectForm({ types, project, onSaved }: {
   const [title, setTitle] = useState(project?.title ?? '')
   const [description, setDescription] = useState(project?.description ?? '')
   const [url, setUrl] = useState(project?.url ?? '')
-  const [lines, setLines] = useState<Line[]>(
-    project
-      ? project.types.map(t => ({ filamentTypeId: t.filamentTypeId, grams: t.grams }))
-      : [{ filamentTypeId: types[0]?.id ?? '', grams: '' }],
+  const [lines, setLines] = useState<Line[]>([newLine(types)])
+
+  const error = useMemo(
+    () => validateProject(title, description, url) ?? (project ? null : validateLines(lines)),
+    [title, description, url, lines, project],
   )
-
-  const error = useMemo(() => validate(title, description, url, lines), [title, description, url, lines])
-
-  const setLine = (index: number, patch: Partial<Line>) =>
-    setLines(prev => prev.map((l, i) => (i === index ? { ...l, ...patch } : l)))
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     if (error) return
-    const body: PrintProjectBody = {
-      title,
-      description: description || null,
-      url: url || null,
-      types: lines.map(l => ({ filamentTypeId: l.filamentTypeId, grams: Number(l.grams) })),
-    }
     try {
-      if (project) await api.printProjects.update(project.id, body)
-      else await api.printProjects.create(body)
+      if (project) {
+        await api.printProjects.update(project.id, { title, description: description || null, url: url || null })
+      } else {
+        await api.printProjects.create({
+          title, description: description || null, url: url || null, types: toTypeLines(lines),
+        })
+      }
       onSaved()
     } catch (err: any) { alert(err.message) }
   }
@@ -80,27 +66,7 @@ export function ProjectForm({ types, project, onSaved }: {
         <textarea value={description} onChange={e => setDescription(e.target.value)} maxLength={MAX_DESCRIPTION} rows={3} />
       </label>
 
-      <h4 style={{ marginBottom: '0.35rem' }}>Filament types</h4>
-      {lines.map((line, i) => (
-        <div className="grid grid--type-line" key={i} data-testid="project-type-line">
-          <label>Filament type
-            <select value={line.filamentTypeId} onChange={e => setLine(i, { filamentTypeId: e.target.value })}>
-              {types.map(t => <option key={t.id} value={t.id}>{t.id} — {t.brand} · {t.material} · {t.type} · {t.color}</option>)}
-            </select>
-          </label>
-          <label>Grams
-            <input type="number" min={1} step={1} aria-label={`Grams for type ${i + 1}`}
-              value={line.grams} onChange={e => setLine(i, { grams: e.target.value === '' ? '' : +e.target.value })} />
-          </label>
-          <button type="button" className="icon-btn" title="Remove line" aria-label="Remove line"
-            onClick={() => setLines(prev => prev.filter((_, j) => j !== i))}>
-            <IconClose />
-          </button>
-        </div>
-      ))}
-      <button type="button" className="ghost" onClick={() => setLines(prev => [...prev, { filamentTypeId: types[0]?.id ?? '', grams: '' }])}>
-        <IconPlus /> Add type
-      </button>
+      {!project && <TypeLinesEditor types={types} lines={lines} onChange={setLines} />}
 
       {error && <p className="form-error" role="alert">{error}</p>}
       <button type="submit" disabled={error !== null} style={{ marginTop: '0.85rem' }}>

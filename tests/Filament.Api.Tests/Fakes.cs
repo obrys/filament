@@ -92,8 +92,10 @@ public sealed class FakePrintProjectRepository : IPrintProjectRepository
     public FakePrintProjectRepository(IEnumerable<(string PrintId, string ProjectId)> links) =>
         _printToProject = links.ToDictionary(l => l.PrintId, l => l.ProjectId);
 
-    public Task<string?> GetProjectIdByPrintIdAsync(string printId, CancellationToken ct = default) =>
-        Task.FromResult<string?>(_printToProject.TryGetValue(printId, out var project) ? project : null);
+    public Task<IReadOnlyDictionary<string, PrintLink>> GetPrintLinksAsync(IReadOnlyCollection<string> printIds, CancellationToken ct = default) =>
+        Task.FromResult<IReadOnlyDictionary<string, PrintLink>>(printIds
+            .Where(_printToProject.ContainsKey)
+            .ToDictionary(id => id, id => new PrintLink(_printToProject[id], _printToProject[id], "PL-" + id, "Plate 1")));
 
     public Task<PrintProject?> GetAsync(string id, CancellationToken ct = default) =>
         throw new NotSupportedException();
@@ -113,9 +115,30 @@ public sealed class FakePrintProjectRepository : IPrintProjectRepository
     public Task<bool> DeleteAsync(string id, CancellationToken ct = default) =>
         throw new NotSupportedException();
 
-    public Task<ProjectPrint> PrintAsync(string projectId, IReadOnlyList<PrintSelection> selection, CancellationToken ct = default) =>
+    public Task<ProjectPlate> AddPlateAsync(string projectId, ProjectPlate plate, CancellationToken ct = default) =>
         throw new NotSupportedException();
 
-    public Task<ProjectPrint> SetPrintEnabledAsync(string projectId, string printId, bool enabled, CancellationToken ct = default) =>
+    public Task<ProjectPlate> RenamePlateAsync(string projectId, string plateId, string name, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<ProjectPlate> UpdatePlateTypesAsync(string projectId, string plateId, IReadOnlyList<PrintProjectType> types, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<ProjectPlate> SetPlateArchivedAsync(string projectId, string plateId, bool archived, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<bool> DeletePlateAsync(string projectId, string plateId, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task SetPlateOrderAsync(string projectId, IReadOnlyList<string> orderedPlateIds, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<ProjectPrint> PrintAsync(string projectId, string plateId, IReadOnlyList<PrintSelection> selection, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<ProjectPrint> SetPrintEnabledAsync(string projectId, string plateId, string printId, bool enabled, CancellationToken ct = default) =>
+        throw new NotSupportedException();
+
+    public Task<IReadOnlyList<ProjectPrint>> ListPrintsAsync(CancellationToken ct = default) =>
         throw new NotSupportedException();
 }

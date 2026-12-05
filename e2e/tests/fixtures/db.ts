@@ -59,6 +59,7 @@ export async function resetInventory(): Promise<void> {
   await p.query('DELETE FROM spool_events')
   await p.query('DELETE FROM print_project_types')
   await p.query('DELETE FROM project_prints')
+  await p.query('DELETE FROM project_plates')
   await p.query('DELETE FROM print_projects')
   await p.query('DELETE FROM spools')
   await p.query('DELETE FROM filament_types')
@@ -151,10 +152,23 @@ export async function seedSpool(opts: {
   await reevaluate()
 }
 
+/** A plate to seed: its type lines are the print pattern. */
+export interface SeedPlate {
+  /** Defaults to a slug of the project id and the plate name. */
+  id?: string
+  name: string
+  position?: number
+  archived?: boolean
+  types: { typeId: string; grams: number }[]
+}
+
 /**
- * Inserts a print project (and its type lines) directly. Every referenced filament type is
- * created on demand, so this composes with unseeded type ids. `id` defaults to a slug of the
+ * Inserts a print project with its plates and type lines directly. Every referenced filament type
+ * is created on demand, so this composes with unseeded type ids. `id` defaults to a slug of the
  * title so tests can address the project without tracking the generated value.
+ *
+ * Without `plates`, `types` become ONE plate "Plate 1" whose id equals the project id — exactly
+ * the shape the AddProjectPlates migration produces for a pre-existing project.
  */
 export async function seedPrintProject(opts: {
   id?: string
@@ -164,13 +178,17 @@ export async function seedPrintProject(opts: {
   archived?: boolean
   archivedAt?: Date
   createdAt: Date
-  types: { typeId: string; grams: number }[]
+  types?: { typeId: string; grams: number }[]
+  plates?: SeedPlate[]
 }): Promise<string> {
   const p = await db()
-  for (const t of opts.types) await ensureType(p, t.typeId, 1000, 200)
   const id = opts.id ?? `PP-${opts.title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}`
-  await p.query('DELETE FROM print_project_types WHERE ProjectId = ?', [id])
+  const plates: SeedPlate[] = opts.plates ?? [{ id, name: 'Plate 1', position: 0, types: opts.types ?? [] }]
+  for (const pl of plates) for (const t of pl.types) await ensureType(p, t.typeId, 1000, 200)
+
+  await p.query('DELETE FROM print_project_types WHERE PlateId IN (SELECT Id FROM project_plates WHERE ProjectId = ?)', [id])
   await p.query('DELETE FROM project_prints WHERE ProjectId = ?', [id])
+  await p.query('DELETE FROM project_plates WHERE ProjectId = ?', [id])
   await p.query('DELETE FROM print_projects WHERE Id = ?', [id])
   await p.query(
     `INSERT INTO print_projects
@@ -180,11 +198,19 @@ export async function seedPrintProject(opts: {
      opts.archived ? 1 : 0, opts.archived ? toUtcSql(opts.archivedAt ?? opts.createdAt) : null,
      toUtcSql(opts.createdAt)],
   )
-  for (const t of opts.types) {
+  for (const [index, pl] of plates.entries()) {
+    const plateId = pl.id ?? `${id}-${pl.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`
     await p.query(
-      'INSERT INTO print_project_types (ProjectId, FilamentTypeId, Grams) VALUES (?, ?, ?)',
-      [id, t.typeId, t.grams],
+      `INSERT INTO project_plates (Id, ProjectId, Name, Position, IsArchived, CreatedAt)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [plateId, id, pl.name, pl.position ?? index, pl.archived ? 1 : 0, toUtcSql(opts.createdAt)],
     )
+    for (const t of pl.types) {
+      await p.query(
+        'INSERT INTO print_project_types (PlateId, FilamentTypeId, Grams) VALUES (?, ?, ?)',
+        [plateId, t.typeId, t.grams],
+      )
+    }
   }
   return id
 }
@@ -193,9 +219,11 @@ export async function seedPrintProject(opts: {
  * Inserts a project print plus its linked spool Print event (the row a confirmed project print
  * would create) and re-evaluates, so cached spool state reflects the consumption. The spool must
  * already exist. `printId` defaults to a fresh id derived from the project and a row counter.
+ * `plateId` defaults to the project's default "Plate 1" (whose id equals the project id).
  */
 export async function seedProjectPrint(opts: {
   projectId: string
+  plateId?: string
   printId?: string
   spoolId: string
   grams: number
@@ -214,8 +242,8 @@ export async function seedProjectPrint(opts: {
   await p.query('DELETE FROM spool_events WHERE ProjectPrintId = ?', [printId])
   await p.query('DELETE FROM project_prints WHERE Id = ?', [printId])
   await p.query(
-    `INSERT INTO project_prints (Id, ProjectId, OccurredAt, IsDisabled) VALUES (?, ?, ?, ?)`,
-    [printId, opts.projectId, toUtcSql(opts.occurredAt), opts.disabled ? 1 : 0],
+    `INSERT INTO project_prints (Id, ProjectId, PlateId, OccurredAt, IsDisabled) VALUES (?, ?, ?, ?, ?)`,
+    [printId, opts.projectId, opts.plateId ?? opts.projectId, toUtcSql(opts.occurredAt), opts.disabled ? 1 : 0],
   )
   await p.query(
     `INSERT INTO spool_events (SpoolId, Kind, DeltaGrams, IsDisabled, OccurredAt, ProjectName, ProjectPrintId)

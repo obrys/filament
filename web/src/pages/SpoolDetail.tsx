@@ -192,8 +192,10 @@ export function SpoolDetail() {
                   <td data-label="After" className="num">{e.remainingAfterGrams === null ? '—' : `${e.remainingAfterGrams} g`}</td>
                   <td data-label="Project">
                     {isProjectRow
-                      ? (e.projectId
-                          ? <Link to={`/print-projects/${e.projectId}?highlight=${e.projectPrintId}`}>{e.projectName ?? e.projectPrintId}</Link>
+                      ? (e.projectId && e.plateId
+                          ? <Link to={`/print-projects/${e.projectId}/plates/${e.plateId}?highlight=${e.projectPrintId}`}>
+                              {e.projectName ?? e.projectPrintId} :: {e.plateName}
+                            </Link>
                           : (e.projectName ?? ''))
                       : (e.projectUrl
                           ? <a href={e.projectUrl} target="_blank" rel="noreferrer">{e.projectName ?? e.projectUrl}</a>

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useParams, useNavigate, Link } from 'react-router'
 import {
   api, FACET_FIELDS,
-  type PrintProject, type FilamentType, type Spool, type SpoolList, type FacetSelection, type Facets,
+  type PrintProject, type PrintProjectPlate, type FilamentType, type Spool, type SpoolList, type FacetSelection, type Facets,
 } from '../api/client'
 import { FilterBar } from '../components/FilterBar'
 import { RemainingGauge, StatusBadge, TypeLine } from '../components/spool-bits'
@@ -25,9 +25,11 @@ function matchesFacets(type: FilamentType | undefined, sel: FacetSelection): boo
 }
 
 export function PrintProjectPrint() {
-  const { id = '' } = useParams()
+  const { id = '', plateId = '' } = useParams()
   const navigate = useNavigate()
   const [project, setProject] = useState<PrintProject | null>(null)
+  const [plate, setPlate] = useState<PrintProjectPlate | null>(null)
+  const [missing, setMissing] = useState(false)
   const [types, setTypes] = useState<Record<string, FilamentType>>({})
   const [slotSpools, setSlotSpools] = useState<Record<string, Spool[]>>({})
   const [allSpools, setAllSpools] = useState<Spool[]>([])
@@ -42,20 +44,29 @@ export function PrintProjectPrint() {
       // Fetch everything before touching state: the awaits yield between updates, so setting
       // `project` first would render with `slots` still empty and crash the slot render.
       const p = await api.printProjects.get(id)
+      const pl = p.plates.find(x => x.id === plateId)
+      if (!pl) { setProject(p); setPlate(null); setMissing(true); return }
+      if (p.isArchived || pl.isArchived) {
+        // Read-only: no slots and no confirm; the notice below explains it (the API rejects a print anyway).
+        setProject(p); setPlate(pl); setSlots([]); setMissing(false)
+        return
+      }
       const typeMap = Object.fromEntries((await api.types.list()).items.map(t => [t.id, t]))
       const perType = await Promise.all(
-        p.types.map(t => api.spools.list({ filamentTypeId: t.filamentTypeId, includeFinished: false })),
+        pl.types.map(t => api.spools.list({ filamentTypeId: t.filamentTypeId, includeFinished: false })),
       )
       const all: SpoolList = await api.spools.list({ includeFinished: false })
       setProject(p)
+      setPlate(pl)
+      setMissing(false)
       setTypes(typeMap)
-      setSlotSpools(Object.fromEntries(p.types.map((t, i) => [t.filamentTypeId, perType[i].items])))
+      setSlotSpools(Object.fromEntries(pl.types.map((t, i) => [t.filamentTypeId, perType[i].items])))
       setAllSpools(all.items)
       setFacets(all.facets)
-      setSlots(p.types.map(t => ({ spoolId: '', grams: t.grams })))
+      setSlots(pl.types.map(t => ({ spoolId: '', grams: t.grams })))
     } catch (e) { console.error(e) }
   }
-  useEffect(() => { load() }, [id])
+  useEffect(() => { load() }, [id, plateId])
 
   const setSlot = (index: number, patch: Partial<Slot>) =>
     setSlots(prev => prev.map((s, i) => (i === index ? { ...s, ...patch } : s)))
@@ -63,7 +74,7 @@ export function PrintProjectPrint() {
   // Live validation: every slot needs a spool with at least 1 g; per spool the grams summed
   // across all of its slots must not exceed its remaining balance.
   const error = useMemo(() => {
-    if (!project) return null
+    if (!project || !plate) return null
     for (const s of slots) {
       if (!s.spoolId) return 'Give a spool to every filament type before printing.'
       const grams = Number(s.grams)
@@ -77,13 +88,13 @@ export function PrintProjectPrint() {
         return `Spool ${spoolId}: ${grams} g entered but only ${spool.remainingGrams} g remaining.`
     }
     return null
-  }, [project, slots, allSpools, slotSpools])
+  }, [project, plate, slots, allSpools, slotSpools])
 
   const confirm = async () => {
-    if (error || !project) return
+    if (error || !project || !plate) return
     setBusy(true)
     try {
-      const print = await api.printProjects.print(project.id,
+      const print = await api.printProjects.print(project.id, plate.id,
         slots.map(s => ({ spoolId: s.spoolId, grams: Number(s.grams) })))
       navigate(`/print-projects/${project.id}?highlight=${print.id}`)
     } catch (err: any) {
@@ -92,7 +103,18 @@ export function PrintProjectPrint() {
     }
   }
 
-  if (!project) return <p className="muted">Loading…</p>
+  if (missing) {
+    return (
+      <>
+        <Link to={project ? `/print-projects/${project.id}` : '/print-projects'} className="back-link">
+          <IconArrowLeft style={{ width: 15, height: 15 }} /> Back
+        </Link>
+        <p className="form-error" role="alert" data-testid="print-unavailable">This plate does not exist.</p>
+      </>
+    )
+  }
+  if (!project || !plate) return <p className="muted">Loading…</p>
+  const readOnly = project.isArchived || plate.isArchived
 
   const dialogSpools = dialogSlot === null ? [] :
     allSpools.filter(s => matchesFacets(types[s.filamentTypeId], dialogSel))
@@ -105,20 +127,28 @@ export function PrintProjectPrint() {
 
   return (
     <>
-      <Link to={`/print-projects/${project.id}`} className="back-link">
-        <IconArrowLeft style={{ width: 15, height: 15 }} /> {project.title}
+      <Link to={`/print-projects/${project.id}/plates/${plate.id}`} className="back-link">
+        <IconArrowLeft style={{ width: 15, height: 15 }} /> {project.title} :: {plate.name}
       </Link>
 
       <div className="page-head">
         <div>
-          <h1>Print project</h1>
+          <h1>Print {plate.name}</h1>
           <p className="page-head__sub">
-            Choose a spool for each of the project's {project.types.length} filament type{project.types.length === 1 ? '' : 's'} and confirm.
+            Choose a spool for each of the plate's {plate.types.length} filament type{plate.types.length === 1 ? '' : 's'} and confirm.
           </p>
         </div>
       </div>
 
-      {project.types.map((t, i) => {
+      {readOnly && (
+        <p className="form-error" role="alert" data-testid="print-unavailable">
+          {project.isArchived
+            ? 'This project is archived and cannot be printed — unarchive it first.'
+            : 'This plate is archived and cannot be printed — unarchive it first.'}
+        </p>
+      )}
+
+      {!readOnly && plate.types.map((t, i) => {
         const ft = types[t.filamentTypeId]
         const spools = slotSpools[t.filamentTypeId] ?? []
         const slot = slots[i]
@@ -168,10 +198,12 @@ export function PrintProjectPrint() {
       {error && <p className="form-error" role="alert">{error}</p>}
 
       <div className="toolbar" style={{ marginTop: '1rem' }}>
-        <button onClick={confirm} disabled={error !== null || busy} data-testid="confirm-print">
-          Confirm print
-        </button>
-        <button className="ghost" onClick={() => navigate(`/print-projects/${project.id}`)}>Cancel</button>
+        {!readOnly && (
+          <button onClick={confirm} disabled={error !== null || busy} data-testid="confirm-print">
+            Confirm print
+          </button>
+        )}
+        <button className="ghost" onClick={() => navigate(`/print-projects/${project.id}`)}>{readOnly ? 'Back' : 'Cancel'}</button>
       </div>
 
       {dialogSlot !== null && (

@@ -88,8 +88,8 @@ async function createViaForm(page: Page, opts: {
   await f.getByRole('button', { name: 'Create' }).click()
 }
 
-// AC-1 — the "Print projects" nav item sits after "Spools"; the list opens to its empty state.
-test('AC-1: Print projects nav item after Spools, empty list state', async ({ page }) => {
+// 008 AC-1 — the "Print projects" nav item sits after "Spools"; the list opens to its empty state.
+test('008 AC-1: Print projects nav item after Spools, empty list state', async ({ page }) => {
   await page.goto('/print-projects')
   const names = await page.locator('nav a').allInnerTexts()
   expect(names).toContain('Print projects')
@@ -100,9 +100,9 @@ test('AC-1: Print projects nav item after Spools, empty list state', async ({ pa
   await expect(page.locator('tbody tr')).toHaveCount(0)
 })
 
-// AC-2 — create through the list form; empty title and a missing type line are rejected visibly
+// 008 AC-2 — create through the list form; empty title and a missing type line are rejected visibly
 // without a request being accepted.
-test('AC-2: create via the form; empty title and no type line are rejected visibly', async ({ page }) => {
+test('008 AC-2: create via the form; empty title and no type line are rejected visibly', async ({ page }) => {
   await seedType({ id: 'TA2', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
   await seedType({ id: 'TB2', brand: 'BrandB', material: 'PETG', type: 'Basic', color: 'Blue' })
 
@@ -136,9 +136,9 @@ test('AC-2: create via the form; empty title and no type line are rejected visib
   await expect(r.locator('.project-title')).toHaveText('Benchy v3')
 })
 
-// AC-3 — archiving via its confirmation dialogue removes the project from the default list; the
+// 008 AC-3 — archiving via its confirmation dialogue removes the project from the default list; the
 // "Show archived" toggle brings it back with an archived marker.
-test('AC-3: archive hides the project by default, shows it archived via the toggle', async ({ page }) => {
+test('008 AC-3: archive hides the project by default, shows it archived via the toggle', async ({ page }) => {
   await seedType({ id: 'TA3' })
   await seedPrintProject({ id: 'PP3', title: 'Archive me', createdAt: ago(1), types: [{ typeId: 'TA3', grams: 100 }] })
 
@@ -155,9 +155,9 @@ test('AC-3: archive hides the project by default, shows it archived via the togg
   await expect(archivedRow).toContainText('Archived')
 })
 
-// AC-4 — newest effective date first; ties by title A–Z; undoing a project's newest print moves it
+// 008 AC-4 — newest effective date first; ties by title A–Z; undoing a project's newest print moves it
 // back to its creation-date position.
-test('AC-4: effective-date order with title tie-break; undo falls back to creation date', async ({ page }) => {
+test('008 AC-4: effective-date order with title tie-break; undo falls back to creation date', async ({ page }) => {
   await seedType({ id: 'TA4' })
   await seedSpool({
     id: 'SB4', typeId: 'TA4', initialNetGrams: 1000, createdAt: ago(20),
@@ -189,9 +189,9 @@ test('AC-4: effective-date order with title tie-break; undo falls back to creati
   await expectTitles(page, ['PC', 'Alpha', 'Beta', 'PA', 'PB'])
 })
 
-// AC-5 — the detail page shows the title, description, URL as a clickable external link, the
+// 008 AC-5 — the detail page shows the title, description, URL as a clickable external link, the
 // defined types with grams, and the project prints section.
-test('AC-5: detail shows title, description, external URL link, types with grams, prints section', async ({ page }) => {
+test('008 AC-5: detail shows title, description, external URL link, plate types with grams, prints section', async ({ page }) => {
   await seedType({ id: 'TA5', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
   await seedType({ id: 'TB5', brand: 'BrandB', material: 'PETG', type: 'Basic', color: 'Blue' })
   await seedSpool({
@@ -212,18 +212,19 @@ test('AC-5: detail shows title, description, external URL link, types with grams
   await expect(url).toHaveAttribute('href', 'https://example.com/benchy')
   await expect(url).toHaveAttribute('target', '_blank')
 
-  await expect(page.locator('.specs')).toContainText('120 g')
-  await expect(page.locator('.specs')).toContainText('80 g')
-  await expect(page.locator('.specs')).toContainText('BrandA')
+  // The defined types are shown on the project's plate (a project has plates since 009).
+  const plate = page.getByTestId('plate-row')
+  await expect(plate).toContainText('120 g')
+  await expect(plate).toContainText('80 g')
+  await expect(plate).toContainText('BrandA')
   await expect(page.getByRole('heading', { name: 'Project prints' })).toBeVisible()
   await expect(printRow(page, 'S5')).toContainText('120')
 })
 
-// AC-6 — edits persist and reflect in the detail and the list row; an existing project print keeps
-// its recorded spools and grams.
-test('AC-6: edit persists, reflects in list and detail, existing prints unchanged', async ({ page }) => {
+// 008 AC-6 (009 AC-4) — the edit page changes title, description and URL only; it has no type
+// lines. The saved values persist, the plate's types and the existing print stay unchanged.
+test('008 AC-6: edit persists, reflects in list and detail, plate and prints unchanged', async ({ page }) => {
   await seedType({ id: 'TA6', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
-  await seedType({ id: 'TB6', brand: 'BrandB', material: 'PETG', type: 'Basic', color: 'Blue' })
   await seedSpool({
     id: 'S6', typeId: 'TA6', initialNetGrams: 1000, createdAt: ago(10),
     events: [ev({ kind: 'Created', deltaGrams: 0, ago: 10 }), ev({ kind: 'Opened', deltaGrams: 0, ago: 10 })],
@@ -235,35 +236,35 @@ test('AC-6: edit persists, reflects in list and detail, existing prints unchange
   await seedProjectPrint({ projectId: 'PP6', printId: 'PR6', spoolId: 'S6', grams: 100, occurredAt: ago(1) })
 
   await page.goto('/print-projects/PP6')
-  await page.getByRole('button', { name: 'Edit' }).click()
+  await page.locator('.project-hero').getByRole('button', { name: 'Edit' }).click()
   const f = form(page)
+  // 009 AC-4: no type-line fields on the project edit page.
+  await expect(f.getByLabel('Title', { exact: true })).toBeVisible()
+  await expect(f.getByLabel('Description', { exact: true })).toBeVisible()
+  await expect(f.getByLabel('URL', { exact: true })).toBeVisible()
+  await expect(f.locator('[data-testid="project-type-line"]')).toHaveCount(0)
   await f.getByLabel('Title', { exact: true }).fill('After edit')
   await f.getByLabel('Description', { exact: true }).fill('New description')
   await f.getByLabel('URL', { exact: true }).fill('https://example.com/new')
-  await f.locator('[data-testid="project-type-line"]').locator('input[type="number"]').fill('60')
-  await page.getByRole('button', { name: 'Add type' }).click()
-  const second = f.locator('[data-testid="project-type-line"]').nth(1)
-  await second.getByLabel('Filament type').selectOption('TB6')
-  await second.locator('input[type="number"]').fill('25')
   await f.getByRole('button', { name: 'Save changes' }).click()
 
   // The detail page only reloads once the save has committed — gate on it before reading the API.
   await expect(page.getByRole('heading', { level: 1 })).toContainText('After edit')
+  await expect(page.locator('.project-description')).toHaveText('New description')
+  await expect(page.getByRole('link', { name: 'https://example.com/new' })).toBeVisible()
 
   // The API is the source of truth for what was persisted.
   const res = await page.request.get('/api/print-projects/PP6')
   expect(res.ok()).toBeTruthy()
-  const body = (await res.json()) as { title: string; description: string | null; url: string | null; types: { filamentTypeId: string; grams: number }[] }
+  const body = (await res.json()) as {
+    title: string; description: string | null; url: string | null
+    plates: { name: string; types: { filamentTypeId: string; grams: number }[] }[]
+  }
   expect(body.title).toBe('After edit')
   expect(body.description).toBe('New description')
   expect(body.url).toBe('https://example.com/new')
-  const typeLines = body.types
-    .map(t => ({ filamentTypeId: t.filamentTypeId, grams: t.grams }))
-    .sort((a, b) => a.filamentTypeId.localeCompare(b.filamentTypeId))
-  expect(typeLines).toEqual([
-    { filamentTypeId: 'TA6', grams: 60 },
-    { filamentTypeId: 'TB6', grams: 25 },
-  ])
+  expect(body.plates).toHaveLength(1)
+  expect(body.plates[0].types.map(t => `${t.filamentTypeId}:${t.grams}`)).toEqual(['TA6:100'])
 
   // The pre-existing print kept its recorded spool and grams.
   await expect(printRow(page, 'S6')).toContainText('100')
@@ -274,9 +275,9 @@ test('AC-6: edit persists, reflects in list and detail, existing prints unchange
   await expect(page.locator('tbody tr', { hasText: 'Before edit' })).toHaveCount(0)
 })
 
-// AC-14 — archiving hides Print/Edit/undo actions and drops the project from the default list
+// 008 AC-14 — archiving hides Print/Edit/undo actions and drops the project from the default list
 // (it appears via the toggle, sorted by its archived date); unarchiving restores the actions.
-test('AC-14: archive hides actions and re-sorts by archived date; unarchive restores', async ({ page }) => {
+test('008 AC-14: archive hides actions and re-sorts by archived date; unarchive restores', async ({ page }) => {
   await seedType({ id: 'TA14' })
   await seedSpool({
     id: 'S14', typeId: 'TA14', initialNetGrams: 1000, createdAt: ago(30),
@@ -291,15 +292,15 @@ test('AC-14: archive hides actions and re-sorts by archived date; unarchive rest
 
   await page.goto('/print-projects/PP14')
   await expect(page.getByRole('link', { name: 'Print', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit' })).toBeVisible()
+  await expect(page.locator('.project-hero').getByRole('button', { name: 'Edit' })).toBeVisible()
   await expect(printRow(page, 'S14').getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
 
   acceptDialogs(page)
-  await page.getByRole('button', { name: 'Archive' }).click()
+  await page.locator('.project-hero').getByRole('button', { name: 'Archive' }).click()
 
   // Actions are gone on the detail page; only unarchive (and delete) remain.
   await expect(page.getByRole('link', { name: 'Print', exact: true })).not.toBeVisible()
-  await expect(page.getByRole('button', { name: 'Edit' })).not.toBeVisible()
+  await expect(page.locator('.project-hero').getByRole('button', { name: 'Edit' })).not.toBeVisible()
   await expect(page.getByRole('button', { name: 'Undo', exact: true })).not.toBeVisible()
   await expect(page.getByRole('button', { name: 'Unarchive' })).toBeVisible()
 
@@ -319,9 +320,9 @@ test('AC-14: archive hides actions and re-sorts by archived date; unarchive rest
   await expect(printRow(page, 'S14').getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
 })
 
-// AC-15 — delete is available only for archived projects with no enabled prints; after the
+// 008 AC-15 — delete is available only for archived projects with no enabled prints; after the
 // confirmation the project, all its prints and the linked spool rows are gone, balances restored.
-test('AC-15: delete only for archived without enabled prints; cascade keeps balances consistent', async ({ page }) => {
+test('008 AC-15: delete only for archived without enabled prints; cascade keeps balances consistent', async ({ page }) => {
   await seedType({ id: 'TA15' })
   await seedSpool({
     id: 'S15', typeId: 'TA15', initialNetGrams: 1000, createdAt: ago(10),
@@ -342,7 +343,7 @@ test('AC-15: delete only for archived without enabled prints; cascade keeps bala
 
   // Archived with no enabled prints: delete unlocks.
   acceptDialogs(page)
-  await page.getByRole('button', { name: 'Archive' }).click()
+  await page.locator('.project-hero').getByRole('button', { name: 'Archive' }).click()
   await expect(del).toBeEnabled()
 
   await del.click()
@@ -358,9 +359,9 @@ test('AC-15: delete only for archived without enabled prints; cascade keeps bala
   expect(events.every(e => e.projectPrintId === null)).toBeTruthy()
 })
 
-// AC-17 — a project created in one browser context appears in a second context's list without a
+// 008 AC-17 — a project created in one browser context appears in a second context's list without a
 // manual reload (change stream).
-test('AC-17: a create in one context appears in another without reload', async ({ browser }) => {
+test('008 AC-17: a create in one context appears in another without reload', async ({ browser }) => {
   await seedType({ id: 'TA17', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
   const a = await browser.newContext()
   const b = await browser.newContext()
@@ -380,4 +381,151 @@ test('AC-17: a create in one context appears in another without reload', async (
     await a.close()
     await b.close()
   }
+})
+
+// ===================================================================================
+// 009 — project plates
+// ===================================================================================
+
+const plateRows = (page: Page) => page.getByTestId('plate-row')
+
+// 009 AC-1 — a project in exactly the shape the migration produces (one plate "Plate 1" holding the
+// former type lines, plate id = project id, its prints linked to it) renders as one plate with
+// both type lines and the print under "Plate 1". (The migration SQL itself is proven against a real
+// MariaDB by PlateMigrationTests; the e2e stack migrates an empty database.)
+test('AC-1: a migrated-shape project shows Plate 1 with its two type lines and the print under Plate 1', async ({ page }) => {
+  await seedType({ id: 'TA', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
+  await seedType({ id: 'TB', brand: 'BrandB', material: 'PETG', type: 'Basic', color: 'Blue' })
+  await seedSpool({
+    id: 'S1', typeId: 'TA', initialNetGrams: 1000, createdAt: ago(10),
+    events: [ev({ kind: 'Created', deltaGrams: 0, ago: 10 }), ev({ kind: 'Opened', deltaGrams: 0, ago: 10 })],
+  })
+  await seedPrintProject({
+    id: 'PPM', title: 'Legacy', createdAt: ago(5),
+    types: [{ typeId: 'TA', grams: 120 }, { typeId: 'TB', grams: 80 }],
+  })
+  await seedProjectPrint({ projectId: 'PPM', printId: 'PRM', spoolId: 'S1', grams: 120, occurredAt: ago(1) })
+
+  await page.goto('/print-projects/PPM')
+  await expect(plateRows(page)).toHaveCount(1)
+  const plate = plateRows(page).first()
+  await expect(plate.getByTestId('plate-name')).toHaveText('Plate 1')
+  await expect(plate.getByTestId('plate-type')).toHaveCount(2)
+  await expect(plate).toContainText('120 g')
+  await expect(plate).toContainText('80 g')
+  await expect(printRow(page, 'S1').locator('.plate-link')).toHaveText('Plate 1')
+})
+
+// 009 AC-3 — creating a project through the form yields exactly one plate "Plate 1" with the type line.
+test('AC-3: creating a project through the form yields one plate "Plate 1"', async ({ page }) => {
+  await seedType({ id: 'TA3N', brand: 'BrandA', material: 'PLA', type: 'Basic', color: 'Red' })
+  await page.goto('/print-projects')
+  await createViaForm(page, { title: 'Fresh', types: ['TA3N'], grams: [77] })
+  await expect(row(page, 'Fresh')).toBeVisible()
+  await row(page, 'Fresh').locator('.project-title').click()
+
+  await expect(plateRows(page)).toHaveCount(1)
+  await expect(plateRows(page).first().getByTestId('plate-name')).toHaveText('Plate 1')
+  await expect(plateRows(page).first().getByTestId('plate-type')).toHaveCount(1)
+  await expect(plateRows(page).first()).toContainText('77 g')
+})
+
+// 009 AC-25 — the prints of an archived project show no Undo/Redo on the project detail or the
+// plate detail page (the Prints tab is covered in the prints-tab spec).
+test('AC-25: project detail and plate detail of an archived project show no Undo/Redo', async ({ page }) => {
+  await seedType({ id: 'TA25' })
+  await seedSpool({
+    id: 'S25', typeId: 'TA25', initialNetGrams: 1000, createdAt: ago(10),
+    events: [ev({ kind: 'Created', deltaGrams: 0, ago: 10 }), ev({ kind: 'Opened', deltaGrams: 0, ago: 10 })],
+  })
+  await seedPrintProject({
+    id: 'PP25', title: 'Frozen', archived: true, archivedAt: ago(1), createdAt: ago(8),
+    types: [{ typeId: 'TA25', grams: 100 }],
+  })
+  await seedProjectPrint({ projectId: 'PP25', printId: 'PR25A', spoolId: 'S25', grams: 100, occurredAt: ago(3) })
+  await seedProjectPrint({ projectId: 'PP25', printId: 'PR25B', spoolId: 'S25', grams: 10, occurredAt: ago(2), disabled: true })
+
+  for (const url of ['/print-projects/PP25', '/print-projects/PP25/plates/PP25']) {
+    await page.goto(url)
+    await expect(page.getByTestId('print-row')).toHaveCount(2)
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Redo', exact: true })).toHaveCount(0)
+  }
+})
+
+// 009 AC-28 — a project with an enabled print on ANY plate cannot be deleted; once all prints on all
+// plates are undone and the project is archived, deleting removes the project, its plates and prints
+// and the spool balances are consistent.
+test('AC-28: a project with enabled prints on any plate cannot be deleted; after undoing all, delete removes everything', async ({ page }) => {
+  await seedType({ id: 'TA28' })
+  await seedSpool({
+    id: 'S28', typeId: 'TA28', initialNetGrams: 1000, createdAt: ago(10),
+    events: [ev({ kind: 'Created', deltaGrams: 0, ago: 10 }), ev({ kind: 'Opened', deltaGrams: 0, ago: 10 })],
+  })
+  await seedPrintProject({
+    id: 'PP28', title: 'Two plates', createdAt: ago(8),
+    plates: [
+      { id: 'PP28-A', name: 'Plate 1', types: [{ typeId: 'TA28', grams: 100 }] },
+      { id: 'PP28-B', name: 'Plate 2', types: [{ typeId: 'TA28', grams: 40 }] },
+    ],
+  })
+  await seedProjectPrint({ projectId: 'PP28', plateId: 'PP28-A', printId: 'PR28A', spoolId: 'S28', grams: 100, occurredAt: ago(3) })
+  await seedProjectPrint({ projectId: 'PP28', plateId: 'PP28-B', printId: 'PR28B', spoolId: 'S28', grams: 40, occurredAt: ago(2) })
+
+  acceptDialogs(page)
+  await page.goto('/print-projects/PP28')
+  const del = page.getByTestId('delete-project')
+  // Undo the print of plate 1 only: the enabled print on plate 2 still blocks the delete.
+  await printRow(page, 'S28').filter({ hasText: '100' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await page.locator('.project-hero').getByRole('button', { name: 'Archive' }).click()
+  await expect(page.getByRole('button', { name: 'Unarchive' })).toBeVisible()
+  await expect(del).toBeDisabled()
+  const blocked = await page.request.delete('/api/print-projects/PP28')
+  expect(blocked.status()).toBe(400)
+
+  // Unarchive, undo the print of plate 2, archive again: delete unlocks.
+  await page.locator('.project-hero').getByRole('button', { name: 'Unarchive' }).click()
+  await printRow(page, 'S28').filter({ hasText: '40' }).getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Redo', exact: true })).toHaveCount(2)
+  await page.locator('.project-hero').getByRole('button', { name: 'Archive' }).click()
+  await expect(del).toBeEnabled()
+  await del.click()
+  await expect(page).toHaveURL(/\/print-projects(\?.*)?$/)
+
+  expect((await page.request.get('/api/print-projects/PP28')).status()).toBe(404)
+  const spool = (await (await page.request.get('/api/spools/S28')).json()) as { remainingGrams: number }
+  expect(spool.remainingGrams).toBe(1000)
+  const events = (await (await page.request.get('/api/spools/S28/events')).json()) as { projectPrintId: string | null }[]
+  expect(events.every(e => e.projectPrintId === null)).toBeTruthy()
+})
+
+// 009 AC-31 — the list order and effective date use the newest enabled print across all plates;
+// undoing that print moves the project to its previous effective date.
+test('AC-31: list order uses the newest enabled print across plates; undo falls back', async ({ page }) => {
+  await seedType({ id: 'TA31' })
+  await seedSpool({
+    id: 'S31', typeId: 'TA31', initialNetGrams: 1000, createdAt: ago(20),
+    events: [ev({ kind: 'Created', deltaGrams: 0, ago: 20 }), ev({ kind: 'Opened', deltaGrams: 0, ago: 20 })],
+  })
+  // "Multi": plate 1 print 6 days ago, plate 2 print 1 day ago. "Other": created 3 days ago.
+  await seedPrintProject({
+    id: 'PMULTI', title: 'Multi', createdAt: ago(15),
+    plates: [
+      { id: 'PMULTI-1', name: 'Plate 1', types: [{ typeId: 'TA31', grams: 10 }] },
+      { id: 'PMULTI-2', name: 'Plate 2', types: [{ typeId: 'TA31', grams: 10 }] },
+    ],
+  })
+  await seedProjectPrint({ projectId: 'PMULTI', plateId: 'PMULTI-1', printId: 'PRM1', spoolId: 'S31', grams: 10, occurredAt: ago(6) })
+  await seedProjectPrint({ projectId: 'PMULTI', plateId: 'PMULTI-2', printId: 'PRM2', spoolId: 'S31', grams: 10, occurredAt: ago(1) })
+  await seedPrintProject({ id: 'POTHER', title: 'Other', createdAt: ago(3), types: [{ typeId: 'TA31', grams: 10 }] })
+
+  await openList(page)
+  await expectTitles(page, ['Multi', 'Other'])
+
+  // Undo the newest print (plate 2): Multi falls back to plate 1's print (6 days ago) -> after Other.
+  await page.goto('/print-projects/PMULTI/plates/PMULTI-2')
+  await page.getByTestId('print-row').getByRole('button', { name: 'Undo', exact: true }).click()
+  await expect(page.getByTestId('print-row').getByRole('button', { name: 'Redo', exact: true })).toBeVisible()
+  await openList(page)
+  await expectTitles(page, ['Other', 'Multi'])
 })
